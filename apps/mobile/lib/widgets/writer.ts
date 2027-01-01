@@ -82,7 +82,8 @@ export function partsOf({ builtAt, until, events, states, chores }: Snapshot): P
   return {
     builtAt: builtAt * 1000,
     calendar: JSON.stringify([until, events, { ...state, from: 0 }, laterStates]),
-    chores: JSON.stringify([{ ...day, from: 0, note: '' }, laterDays]),
+    // The chore widget says "Open OpenSlate to update" at the end of the file, so another end is drawn again too.
+    chores: JSON.stringify([until, { ...day, from: 0, note: '' }, laterDays]),
   }
 }
 

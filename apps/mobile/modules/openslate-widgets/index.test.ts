@@ -7,7 +7,7 @@ describe('the native side of the widgets', () => {
     expect(widgetFileModule()).toBeNull()
   })
 
-  it('the calendar widgets are drawn again only when the calendar part of the file changed', () => {
-    expect(WIDGET_KINDS).toEqual({ calendar: ['OpenSlateNextEvent', 'OpenSlateToday'], chores: [], everyWrite: [] })
+  it('each widget is drawn again only when its part of the file changed', () => {
+    expect(WIDGET_KINDS).toEqual({ calendar: ['OpenSlateNextEvent', 'OpenSlateToday'], chores: ['OpenSlateChores'], everyWrite: [] })
   })
 })

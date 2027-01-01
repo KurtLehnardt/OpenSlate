@@ -8,5 +8,6 @@ struct OpenSlateWidgetsBundle: WidgetBundle {
   var body: some Widget {
     NextEventWidget()
     TodayWidget()
+    ChoresWidget()
   }
 }

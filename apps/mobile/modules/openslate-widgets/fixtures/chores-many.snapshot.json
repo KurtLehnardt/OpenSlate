@@ -1,0 +1,640 @@
+{
+ "version": 1,
+ "builtAt": 1810237200,
+ "until": 1810785600,
+ "events": [],
+ "states": [
+  {
+   "from": 1810237200,
+   "day": "Thursday, May 13",
+   "dayLink": "skylite:///calendar?day=2027-05-13",
+   "note": null,
+   "unread": null,
+   "card": {
+    "kind": "empty",
+    "label": null,
+    "event": null,
+    "text": "Nothing planned today"
+   },
+   "allDay": [],
+   "running": [],
+   "later": [],
+   "more": 0,
+   "after": null
+  },
+  {
+   "from": 1810267200,
+   "day": "Friday, May 14",
+   "dayLink": "skylite:///calendar?day=2027-05-14",
+   "note": "As of Thursday",
+   "unread": null,
+   "card": {
+    "kind": "empty",
+    "label": null,
+    "event": null,
+    "text": "Nothing planned today"
+   },
+   "allDay": [],
+   "running": [],
+   "later": [],
+   "more": 0,
+   "after": null
+  },
+  {
+   "from": 1810353600,
+   "day": "Saturday, May 15",
+   "dayLink": "skylite:///calendar?day=2027-05-15",
+   "note": "As of Thursday",
+   "unread": null,
+   "card": {
+    "kind": "empty",
+    "label": null,
+    "event": null,
+    "text": "Nothing planned today"
+   },
+   "allDay": [],
+   "running": [],
+   "later": [],
+   "more": 0,
+   "after": null
+  },
+  {
+   "from": 1810440000,
+   "day": "Sunday, May 16",
+   "dayLink": "skylite:///calendar?day=2027-05-16",
+   "note": "As of Thursday",
+   "unread": null,
+   "card": {
+    "kind": "empty",
+    "label": null,
+    "event": null,
+    "text": "Nothing planned today"
+   },
+   "allDay": [],
+   "running": [],
+   "later": [],
+   "more": 0,
+   "after": null
+  },
+  {
+   "from": 1810526400,
+   "day": "Monday, May 17",
+   "dayLink": "skylite:///calendar?day=2027-05-17",
+   "note": "As of Thursday",
+   "unread": null,
+   "card": {
+    "kind": "empty",
+    "label": null,
+    "event": null,
+    "text": "Nothing planned today"
+   },
+   "allDay": [],
+   "running": [],
+   "later": [],
+   "more": 0,
+   "after": null
+  },
+  {
+   "from": 1810612800,
+   "day": "Tuesday, May 18",
+   "dayLink": "skylite:///calendar?day=2027-05-18",
+   "note": "As of Thursday",
+   "unread": null,
+   "card": {
+    "kind": "empty",
+    "label": null,
+    "event": null,
+    "text": "Nothing planned today"
+   },
+   "allDay": [],
+   "running": [],
+   "later": [],
+   "more": 0,
+   "after": null
+  },
+  {
+   "from": 1810699200,
+   "day": "Wednesday, May 19",
+   "dayLink": "skylite:///calendar?day=2027-05-19",
+   "note": "As of Thursday",
+   "unread": null,
+   "card": {
+    "kind": "empty",
+    "label": null,
+    "event": null,
+    "text": "Nothing planned today"
+   },
+   "allDay": [],
+   "running": [],
+   "later": [],
+   "more": 0,
+   "after": null
+  }
+ ],
+ "chores": [
+  {
+   "from": 1810237200,
+   "note": "As of 3:40 PM",
+   "rows": [
+    {
+     "name": "Mia",
+     "mark": "M",
+     "color": "#EC4899",
+     "done": 0,
+     "total": 2,
+     "say": "Mia: 0 of 2 chores done",
+     "link": "skylite:///(tabs)/tasks?wall=1&member=m1&from=today"
+    },
+    {
+     "name": "Leo",
+     "mark": "L",
+     "color": "#10B981",
+     "done": 1,
+     "total": 2,
+     "say": "Leo: 1 of 2 chores done",
+     "link": "skylite:///(tabs)/tasks?wall=1&member=m2&from=today"
+    },
+    {
+     "name": "Ada",
+     "mark": "A",
+     "color": "#F59E0B",
+     "done": 2,
+     "total": 2,
+     "say": "Ada: 2 of 2 chores done",
+     "link": "skylite:///(tabs)/tasks?wall=1&member=m3&from=today"
+    },
+    {
+     "name": "Sam",
+     "mark": "S",
+     "color": "#8B5CF6",
+     "done": 0,
+     "total": 2,
+     "say": "Sam: 0 of 2 chores done",
+     "link": "skylite:///(tabs)/tasks?wall=1&member=m4&from=today"
+    },
+    {
+     "name": "Noor",
+     "mark": "N",
+     "color": "#3B82F6",
+     "done": 1,
+     "total": 2,
+     "say": "Noor: 1 of 2 chores done",
+     "link": "skylite:///(tabs)/tasks?wall=1&member=m5&from=today"
+    },
+    {
+     "name": "Ben",
+     "mark": "B",
+     "color": "#EC4899",
+     "done": 2,
+     "total": 2,
+     "say": "Ben: 2 of 2 chores done",
+     "link": "skylite:///(tabs)/tasks?wall=1&member=m6&from=today"
+    },
+    {
+     "name": "Ivy",
+     "mark": "I",
+     "color": "#10B981",
+     "done": 0,
+     "total": 2,
+     "say": "Ivy: 0 of 2 chores done",
+     "link": "skylite:///(tabs)/tasks?wall=1&member=m7&from=today"
+    }
+   ],
+   "more": 3,
+   "text": null,
+   "link": "skylite:///(tabs)/tasks?wall=1&from=today"
+  },
+  {
+   "from": 1810267200,
+   "note": "As of Thursday",
+   "rows": [
+    {
+     "name": "Mia",
+     "mark": "M",
+     "color": "#EC4899",
+     "done": 0,
+     "total": 2,
+     "say": "Mia: 0 of 2 chores done",
+     "link": "skylite:///(tabs)/tasks?wall=1&member=m1&from=today"
+    },
+    {
+     "name": "Leo",
+     "mark": "L",
+     "color": "#10B981",
+     "done": 0,
+     "total": 2,
+     "say": "Leo: 0 of 2 chores done",
+     "link": "skylite:///(tabs)/tasks?wall=1&member=m2&from=today"
+    },
+    {
+     "name": "Ada",
+     "mark": "A",
+     "color": "#F59E0B",
+     "done": 0,
+     "total": 2,
+     "say": "Ada: 0 of 2 chores done",
+     "link": "skylite:///(tabs)/tasks?wall=1&member=m3&from=today"
+    },
+    {
+     "name": "Sam",
+     "mark": "S",
+     "color": "#8B5CF6",
+     "done": 0,
+     "total": 2,
+     "say": "Sam: 0 of 2 chores done",
+     "link": "skylite:///(tabs)/tasks?wall=1&member=m4&from=today"
+    },
+    {
+     "name": "Noor",
+     "mark": "N",
+     "color": "#3B82F6",
+     "done": 0,
+     "total": 2,
+     "say": "Noor: 0 of 2 chores done",
+     "link": "skylite:///(tabs)/tasks?wall=1&member=m5&from=today"
+    },
+    {
+     "name": "Ben",
+     "mark": "B",
+     "color": "#EC4899",
+     "done": 0,
+     "total": 2,
+     "say": "Ben: 0 of 2 chores done",
+     "link": "skylite:///(tabs)/tasks?wall=1&member=m6&from=today"
+    },
+    {
+     "name": "Ivy",
+     "mark": "I",
+     "color": "#10B981",
+     "done": 0,
+     "total": 2,
+     "say": "Ivy: 0 of 2 chores done",
+     "link": "skylite:///(tabs)/tasks?wall=1&member=m7&from=today"
+    }
+   ],
+   "more": 3,
+   "text": null,
+   "link": "skylite:///(tabs)/tasks?wall=1&from=today"
+  },
+  {
+   "from": 1810353600,
+   "note": "As of Thursday",
+   "rows": [
+    {
+     "name": "Mia",
+     "mark": "M",
+     "color": "#EC4899",
+     "done": 0,
+     "total": 2,
+     "say": "Mia: 0 of 2 chores done",
+     "link": "skylite:///(tabs)/tasks?wall=1&member=m1&from=today"
+    },
+    {
+     "name": "Leo",
+     "mark": "L",
+     "color": "#10B981",
+     "done": 0,
+     "total": 2,
+     "say": "Leo: 0 of 2 chores done",
+     "link": "skylite:///(tabs)/tasks?wall=1&member=m2&from=today"
+    },
+    {
+     "name": "Ada",
+     "mark": "A",
+     "color": "#F59E0B",
+     "done": 0,
+     "total": 2,
+     "say": "Ada: 0 of 2 chores done",
+     "link": "skylite:///(tabs)/tasks?wall=1&member=m3&from=today"
+    },
+    {
+     "name": "Sam",
+     "mark": "S",
+     "color": "#8B5CF6",
+     "done": 0,
+     "total": 2,
+     "say": "Sam: 0 of 2 chores done",
+     "link": "skylite:///(tabs)/tasks?wall=1&member=m4&from=today"
+    },
+    {
+     "name": "Noor",
+     "mark": "N",
+     "color": "#3B82F6",
+     "done": 0,
+     "total": 2,
+     "say": "Noor: 0 of 2 chores done",
+     "link": "skylite:///(tabs)/tasks?wall=1&member=m5&from=today"
+    },
+    {
+     "name": "Ben",
+     "mark": "B",
+     "color": "#EC4899",
+     "done": 0,
+     "total": 2,
+     "say": "Ben: 0 of 2 chores done",
+     "link": "skylite:///(tabs)/tasks?wall=1&member=m6&from=today"
+    },
+    {
+     "name": "Ivy",
+     "mark": "I",
+     "color": "#10B981",
+     "done": 0,
+     "total": 2,
+     "say": "Ivy: 0 of 2 chores done",
+     "link": "skylite:///(tabs)/tasks?wall=1&member=m7&from=today"
+    }
+   ],
+   "more": 3,
+   "text": null,
+   "link": "skylite:///(tabs)/tasks?wall=1&from=today"
+  },
+  {
+   "from": 1810440000,
+   "note": "As of Thursday",
+   "rows": [
+    {
+     "name": "Mia",
+     "mark": "M",
+     "color": "#EC4899",
+     "done": 0,
+     "total": 2,
+     "say": "Mia: 0 of 2 chores done",
+     "link": "skylite:///(tabs)/tasks?wall=1&member=m1&from=today"
+    },
+    {
+     "name": "Leo",
+     "mark": "L",
+     "color": "#10B981",
+     "done": 0,
+     "total": 2,
+     "say": "Leo: 0 of 2 chores done",
+     "link": "skylite:///(tabs)/tasks?wall=1&member=m2&from=today"
+    },
+    {
+     "name": "Ada",
+     "mark": "A",
+     "color": "#F59E0B",
+     "done": 0,
+     "total": 2,
+     "say": "Ada: 0 of 2 chores done",
+     "link": "skylite:///(tabs)/tasks?wall=1&member=m3&from=today"
+    },
+    {
+     "name": "Sam",
+     "mark": "S",
+     "color": "#8B5CF6",
+     "done": 0,
+     "total": 2,
+     "say": "Sam: 0 of 2 chores done",
+     "link": "skylite:///(tabs)/tasks?wall=1&member=m4&from=today"
+    },
+    {
+     "name": "Noor",
+     "mark": "N",
+     "color": "#3B82F6",
+     "done": 0,
+     "total": 2,
+     "say": "Noor: 0 of 2 chores done",
+     "link": "skylite:///(tabs)/tasks?wall=1&member=m5&from=today"
+    },
+    {
+     "name": "Ben",
+     "mark": "B",
+     "color": "#EC4899",
+     "done": 0,
+     "total": 2,
+     "say": "Ben: 0 of 2 chores done",
+     "link": "skylite:///(tabs)/tasks?wall=1&member=m6&from=today"
+    },
+    {
+     "name": "Ivy",
+     "mark": "I",
+     "color": "#10B981",
+     "done": 0,
+     "total": 2,
+     "say": "Ivy: 0 of 2 chores done",
+     "link": "skylite:///(tabs)/tasks?wall=1&member=m7&from=today"
+    }
+   ],
+   "more": 3,
+   "text": null,
+   "link": "skylite:///(tabs)/tasks?wall=1&from=today"
+  },
+  {
+   "from": 1810526400,
+   "note": "As of Thursday",
+   "rows": [
+    {
+     "name": "Mia",
+     "mark": "M",
+     "color": "#EC4899",
+     "done": 0,
+     "total": 2,
+     "say": "Mia: 0 of 2 chores done",
+     "link": "skylite:///(tabs)/tasks?wall=1&member=m1&from=today"
+    },
+    {
+     "name": "Leo",
+     "mark": "L",
+     "color": "#10B981",
+     "done": 0,
+     "total": 2,
+     "say": "Leo: 0 of 2 chores done",
+     "link": "skylite:///(tabs)/tasks?wall=1&member=m2&from=today"
+    },
+    {
+     "name": "Ada",
+     "mark": "A",
+     "color": "#F59E0B",
+     "done": 0,
+     "total": 2,
+     "say": "Ada: 0 of 2 chores done",
+     "link": "skylite:///(tabs)/tasks?wall=1&member=m3&from=today"
+    },
+    {
+     "name": "Sam",
+     "mark": "S",
+     "color": "#8B5CF6",
+     "done": 0,
+     "total": 2,
+     "say": "Sam: 0 of 2 chores done",
+     "link": "skylite:///(tabs)/tasks?wall=1&member=m4&from=today"
+    },
+    {
+     "name": "Noor",
+     "mark": "N",
+     "color": "#3B82F6",
+     "done": 0,
+     "total": 2,
+     "say": "Noor: 0 of 2 chores done",
+     "link": "skylite:///(tabs)/tasks?wall=1&member=m5&from=today"
+    },
+    {
+     "name": "Ben",
+     "mark": "B",
+     "color": "#EC4899",
+     "done": 0,
+     "total": 2,
+     "say": "Ben: 0 of 2 chores done",
+     "link": "skylite:///(tabs)/tasks?wall=1&member=m6&from=today"
+    },
+    {
+     "name": "Ivy",
+     "mark": "I",
+     "color": "#10B981",
+     "done": 0,
+     "total": 2,
+     "say": "Ivy: 0 of 2 chores done",
+     "link": "skylite:///(tabs)/tasks?wall=1&member=m7&from=today"
+    }
+   ],
+   "more": 3,
+   "text": null,
+   "link": "skylite:///(tabs)/tasks?wall=1&from=today"
+  },
+  {
+   "from": 1810612800,
+   "note": "As of Thursday",
+   "rows": [
+    {
+     "name": "Mia",
+     "mark": "M",
+     "color": "#EC4899",
+     "done": 0,
+     "total": 2,
+     "say": "Mia: 0 of 2 chores done",
+     "link": "skylite:///(tabs)/tasks?wall=1&member=m1&from=today"
+    },
+    {
+     "name": "Leo",
+     "mark": "L",
+     "color": "#10B981",
+     "done": 0,
+     "total": 2,
+     "say": "Leo: 0 of 2 chores done",
+     "link": "skylite:///(tabs)/tasks?wall=1&member=m2&from=today"
+    },
+    {
+     "name": "Ada",
+     "mark": "A",
+     "color": "#F59E0B",
+     "done": 0,
+     "total": 2,
+     "say": "Ada: 0 of 2 chores done",
+     "link": "skylite:///(tabs)/tasks?wall=1&member=m3&from=today"
+    },
+    {
+     "name": "Sam",
+     "mark": "S",
+     "color": "#8B5CF6",
+     "done": 0,
+     "total": 2,
+     "say": "Sam: 0 of 2 chores done",
+     "link": "skylite:///(tabs)/tasks?wall=1&member=m4&from=today"
+    },
+    {
+     "name": "Noor",
+     "mark": "N",
+     "color": "#3B82F6",
+     "done": 0,
+     "total": 2,
+     "say": "Noor: 0 of 2 chores done",
+     "link": "skylite:///(tabs)/tasks?wall=1&member=m5&from=today"
+    },
+    {
+     "name": "Ben",
+     "mark": "B",
+     "color": "#EC4899",
+     "done": 0,
+     "total": 2,
+     "say": "Ben: 0 of 2 chores done",
+     "link": "skylite:///(tabs)/tasks?wall=1&member=m6&from=today"
+    },
+    {
+     "name": "Ivy",
+     "mark": "I",
+     "color": "#10B981",
+     "done": 0,
+     "total": 2,
+     "say": "Ivy: 0 of 2 chores done",
+     "link": "skylite:///(tabs)/tasks?wall=1&member=m7&from=today"
+    }
+   ],
+   "more": 3,
+   "text": null,
+   "link": "skylite:///(tabs)/tasks?wall=1&from=today"
+  },
+  {
+   "from": 1810699200,
+   "note": "As of Thursday",
+   "rows": [
+    {
+     "name": "Mia",
+     "mark": "M",
+     "color": "#EC4899",
+     "done": 0,
+     "total": 2,
+     "say": "Mia: 0 of 2 chores done",
+     "link": "skylite:///(tabs)/tasks?wall=1&member=m1&from=today"
+    },
+    {
+     "name": "Leo",
+     "mark": "L",
+     "color": "#10B981",
+     "done": 0,
+     "total": 2,
+     "say": "Leo: 0 of 2 chores done",
+     "link": "skylite:///(tabs)/tasks?wall=1&member=m2&from=today"
+    },
+    {
+     "name": "Ada",
+     "mark": "A",
+     "color": "#F59E0B",
+     "done": 0,
+     "total": 2,
+     "say": "Ada: 0 of 2 chores done",
+     "link": "skylite:///(tabs)/tasks?wall=1&member=m3&from=today"
+    },
+    {
+     "name": "Sam",
+     "mark": "S",
+     "color": "#8B5CF6",
+     "done": 0,
+     "total": 2,
+     "say": "Sam: 0 of 2 chores done",
+     "link": "skylite:///(tabs)/tasks?wall=1&member=m4&from=today"
+    },
+    {
+     "name": "Noor",
+     "mark": "N",
+     "color": "#3B82F6",
+     "done": 0,
+     "total": 2,
+     "say": "Noor: 0 of 2 chores done",
+     "link": "skylite:///(tabs)/tasks?wall=1&member=m5&from=today"
+    },
+    {
+     "name": "Ben",
+     "mark": "B",
+     "color": "#EC4899",
+     "done": 0,
+     "total": 2,
+     "say": "Ben: 0 of 2 chores done",
+     "link": "skylite:///(tabs)/tasks?wall=1&member=m6&from=today"
+    },
+    {
+     "name": "Ivy",
+     "mark": "I",
+     "color": "#10B981",
+     "done": 0,
+     "total": 2,
+     "say": "Ivy: 0 of 2 chores done",
+     "link": "skylite:///(tabs)/tasks?wall=1&member=m7&from=today"
+    }
+   ],
+   "more": 3,
+   "text": null,
+   "link": "skylite:///(tabs)/tasks?wall=1&from=today"
+  }
+ ]
+}

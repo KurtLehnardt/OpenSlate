@@ -83,3 +83,27 @@ at +529200 s
  (Open OpenSlate to update)
 again: +86400 s
 at the end of the file: Open OpenSlate to update
+chores:
+at +0 s [As of 10:00 PM] -> skylite:///(tabs)/tasks?wall=1&from=today
+  S Sam: 0 of 1 -> skylite:///(tabs)/tasks?wall=1&member=m1&from=today
+  small 1 +0, medium 1 +0, large 1 +0
+at +7200 s [As of Saturday] -> skylite:///(tabs)/tasks?wall=1&from=today
+  S Sam: 0 of 1 -> skylite:///(tabs)/tasks?wall=1&member=m1&from=today
+  small 1 +0, medium 1 +0, large 1 +0
+at +97200 s [As of Saturday] -> skylite:///(tabs)/tasks?wall=1&from=today
+  S Sam: 0 of 1 -> skylite:///(tabs)/tasks?wall=1&member=m1&from=today
+  small 1 +0, medium 1 +0, large 1 +0
+at +183600 s [As of Saturday] -> skylite:///(tabs)/tasks?wall=1&from=today
+  S Sam: 0 of 1 -> skylite:///(tabs)/tasks?wall=1&member=m1&from=today
+  small 1 +0, medium 1 +0, large 1 +0
+at +270000 s [As of Saturday] -> skylite:///(tabs)/tasks?wall=1&from=today
+  S Sam: 0 of 1 -> skylite:///(tabs)/tasks?wall=1&member=m1&from=today
+  small 1 +0, medium 1 +0, large 1 +0
+at +356400 s [As of Saturday] -> skylite:///(tabs)/tasks?wall=1&from=today
+  S Sam: 0 of 1 -> skylite:///(tabs)/tasks?wall=1&member=m1&from=today
+  small 1 +0, medium 1 +0, large 1 +0
+at +442800 s [As of Saturday] -> skylite:///(tabs)/tasks?wall=1&from=today
+  S Sam: 0 of 1 -> skylite:///(tabs)/tasks?wall=1&member=m1&from=today
+  small 1 +0, medium 1 +0, large 1 +0
+at +529200 s (Open OpenSlate to update)
+again: +86400 s

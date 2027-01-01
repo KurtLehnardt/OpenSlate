@@ -1,6 +1,6 @@
 # Home Screen widgets: decision document and build plan
 
-Issue: #253, part of #191. Status: step W1 (section 9) is built, behind the flag. It was built without signing for the simulator, where the app starts and iOS lists the extension. It has not been signed or run on a device yet, so the App Group is not proven. Step W2, the builder, is in `lib/widgets/snapshot.ts`. Step W3, the writer, is in `lib/widgets/writer.ts`, `run.ts`, `load.ts` and `triggers.ts`; it has not run on a device either. Step W4, the calendar widgets "Next event" and "Today", is in `modules/openslate-widgets/target/`; its looks were checked with pictures drawn in the simulator, not on a Home Screen. The rest is a design. It needs no database migration and does not change what household sync sends.
+Issue: #253, part of #191. Status: step W1 (section 9) is built, behind the flag. It was built without signing for the simulator, where the app starts and iOS lists the extension. It has not been signed or run on a device yet, so the App Group is not proven. Step W2, the builder, is in `lib/widgets/snapshot.ts`. Step W3, the writer, is in `lib/widgets/writer.ts`, `run.ts`, `load.ts` and `triggers.ts`; it has not run on a device either. Step W4, the calendar widgets "Next event" and "Today", is in `modules/openslate-widgets/target/`; its looks were checked with pictures drawn in the simulator, not on a Home Screen. Step W5, the widget "Chores", is in the same folder and was checked the same way. The rest is a design. It needs no database migration and does not change what household sync sends.
 
 Paths are relative to `apps/mobile/` unless they start with `docs/` or `scripts/`. Statements about our own code were read at commit `c0b3e8f2`. Outside facts were read on 2026-12-30 in the sources of section 13; a number in square brackets points to a source. "Not found" means that no official statement was found. "To be measured" means that only a real device can answer it. Names and events in the examples are invented.
 
@@ -83,7 +83,10 @@ App and extension are always installed together, so a different version can only
 | A good file, now after `until` (the app was not opened for a week) | "Open OpenSlate to update" | Not by itself. The app reloads the widget when it is opened |
 | No file: new installation, erase, no household yet | "Open OpenSlate to fill this widget" | The same |
 | Another `version`, broken JSON, a file over the limit, without a state (as the one of the W1 test widget) or with an index into `events` that has no event | The same words as without a file | The same |
+| A good file whose `chores` part cannot be used: missing, no day, days out of order, a field missing or of another kind, a count that cannot be (more done than there are, fewer than none, a person with none), or a day with neither a row nor its words | The calendar widgets show the file as usual. The chore widget shows the same words as without a file | As without a file, for the chore widget |
 | The file exists and cannot be read (before the first unlock after a restart) | A neutral placeholder without data | After one hour, and when the app is opened. Whether iOS asks earlier after the unlock is to be measured. "When the app is opened": the first run of the writer on the screen after a start reloads every widget, also when it writes nothing |
+
+The `chores` part is also refused when two neighbouring days are more than 26 hours apart (the longest day a clock change makes, in Antarctica/Troll), or the last one more than that before `until`, because the counts of one day would be shown on the next. The `chores` part is checked for itself, because only the chore widget draws it: a fault there must not take the calendar from the Home Screen. The other way round there is no such split: a file that is refused for its events or states is refused for every widget.
 
 Rule for versions: a new optional field keeps the number. A field that changes its meaning or goes away raises it. The Swift reader accepts exactly one number.
 
@@ -175,12 +178,13 @@ Changes that keep coming, as in a large sync, are written after 15 seconds at th
 
 **Calls to iOS** to read or write the file are given up on after five seconds, so one that hangs does not stop those that follow.
 
-If only the time of writing differs (`builtAt`, the `from` of the first state and of the first chore day, and that chore day's "As of" time), nothing is written and nothing is reloaded. The app compares with the file itself, not with a memory of it, so this holds across starts too. The exceptions are a new day and a file older than 15 minutes. Such a file is written again by the next run on the screen, where a reload is free, so a visit does not cost one from the budget when it ends. Only a visit too short for that has it written at the leave. A command without a screen, and a try to read a missing calendar again, do not refresh an old file. After a write the module calls `WidgetCenter.shared.reloadTimelines(ofKind:)` for the kinds whose part changed.
+If only the time of writing differs (`builtAt`, the `from` of the first state and of the first chore day, and that chore day's "As of" time), nothing is written and nothing is reloaded. The app compares with the file itself, not with a memory of it, so this holds across starts too. The exceptions are a new day and a file older than 15 minutes. Such a file is written again by the next run on the screen, where a reload is free, so a visit does not cost one from the budget when it ends. Only a visit too short for that has it written at the leave. A command without a screen, and a try to read a missing calendar again, do not refresh an old file. After a write the module calls `WidgetCenter.shared.reloadTimelines(ofKind:)` for the kinds whose part changed. The end of the file (`until`) belongs to both parts, because every widget says "Open OpenSlate to update" from then on.
 
 ### 4.2 The timeline and Apple's budget
 
 - Apple gives a widget that is looked at often about 40 to 70 refreshes a day. Reloads while the app is in the foreground do not count, nor do those after an action in the widget. Entries should be at least about five minutes apart, and a timeline should cover as much of the future as possible [1].
 - The timeline holds every state of the next 48 hours, the first state of each later day of the file (its midnight) and its end ("Open OpenSlate to update"), at most 40 entries. iOS may ask much later than it was told to, and the widget must not go on showing yesterday as today. A day with many events gets fewer entries of its own before it pushes a midnight out.
+- The chore widget's timeline has one entry for each chore day of the file, which begins at its midnight, and the end of the file. Nothing is left out, so however late iOS asks, the counts of yesterday are never shown as those of today. It asks again by the same rule.
 - The widget asks again after a day, or earlier where its states stop (a day with more than fit), and never sooner than in an hour. When the file ends within the 48 hours and every state is in the timeline, it does not ask again. That is about one refresh a day of our own, plus one for each write of Siri.
 - States that are closer together than five minutes become one: the last of them, at the time of the first. A group reaches five minutes from its first state, so a long row of short events does not become one. Nothing is joined to the first state of the file: it says what is true when the file is written. Later, an event of less than five minutes may never show as "Now". The builder does this in TypeScript. Midnight is never moved, so a change just before it stays a state of its own.
 - So midnight is right, and the start and end of an event are right to within five minutes, even if the app is not opened for days. iOS may show an entry a little late. How late is to be measured.
@@ -222,8 +226,10 @@ Only the app reads EventKit, with the permission it has, and only the calendars 
 | **Next event** | Small | Label ("Next", "Now", "Tomorrow"), title in up to three lines, time, colour bar | The event |
 | **Today** | Medium | Day, and beside each other the card and up to two more lines (running first, then later), "+ 2 more". With nothing timed left today the lines are those of the next day; beside "Nothing more today" they are today's all-day events, where there are any | Card and lines: the event. Elsewhere: the day in the calendar |
 | | Large (iPhone and iPad) | Day, all-day events, the card, running and later ones, then the first events of the next day that has any | The same |
-| **Chores** | Small | Up to three people with "2 of 5" | The chore wall |
-| | Medium, large | Up to four or eight rows: mark, name, bar, count; "Anyone" has its own row | A row: that person on the chore wall |
+| **Chores** | Small | Up to three rows: mark, name and "2 of 5", and "+ 4 more" | The chore wall |
+| | Medium, large | Up to four or eight rows: mark, name, bar, count. "Anyone" has a row of its own, the last one, and is counted in "+ 4 more" like a person when there is no room | A row: that person on the chore wall. Elsewhere: the chore wall |
+
+The rows are those of the file in its order, which is that of the Today tile.
 
 - **iPad extra large** (`systemExtraLarge`) is not offered. The wall iPad shows the app itself, and the size would need its own layout.
 - **Choice of a person or a calendar: not in the first version.** The gallery offers the widgets without questions (`StaticConfiguration`). A choice needs `AppIntentConfiguration` with a list of people from the snapshot [9], a filter for each person in the builder, and an answer for a person who was removed. It is step L1. It becomes a widget kind of its own, so that widgets already on a Home Screen stay as they are.
@@ -246,6 +252,7 @@ Only routes that exist: `/event/<id>`, the external event routes from `routeForE
 | A calendar unread and no event to show | "Some calendars could not be loaded" stands where the card would be |
 | 12 or 24 hours | As chosen in the app. "Automatic" follows the device at the time of writing |
 | No chores today, no chores at all | "No chores today" |
+| Chores, and the file was written today | "As of 3:40 PM"; from the next day on "As of Tuesday" and the counts at the start of the day |
 | All done | A check mark and "5 of 5", not only a colour |
 | Gallery preview (`context.isPreview` [2]) | Invented sample events, never the family's |
 
@@ -255,7 +262,8 @@ Only routes that exist: `/event/<id>`, the external event routes from `routeForE
 - **Tinted and clear** (iOS 18 and 26): iOS removes the background and draws everything in white or one tint [7]. So the bar and the avatar are marked with `widgetAccentable`, the name is always written, and progress is always also a number. Nothing is said by colour alone.
 - **Background:** `containerBackground(for: .widget)`, which iOS 17 requires [6].
 - **Dynamic Type:** system text styles, no fixed sizes. When the text grows, a widget shows fewer rows and a larger "+ 4 more", and the time stays whole. Lines are left out first; when what must stay still does not fit, the text stops growing. So the large widget grows the most, and the small and medium ones little. With nothing timed left, the lines beside the card (all-day events or the next day) stay before the text grows. The app's own text size setting does not apply.
-- **VoiceOver:** each row is one element and reads `say`. The bar, the mark and the colour are hidden from it. Each row says that it opens the event or the chore wall.
+- **Chore rows with little room** (larger text, a narrow widget): the count is never cut. The bar goes first, then the mark, then the count moves under the name; the name is cut with "…". Two people stay on the widget before the text grows further. The name of the widget is left out rather than cut, and the "As of" line of the small size and the header of the others stop growing early.
+- **VoiceOver:** each row is one element and reads `say`. The bar, the mark and the colour are hidden from it. Each row says that it opens the event or the chore wall. A small widget has one target, so it is one element that reads what it shows.
 
 ### 5.5 Ticking a chore in the widget: a later step
 
@@ -285,7 +293,7 @@ The price: a phone in StandBy or in CarPlay shows an empty widget while it is lo
 
 ### 6.2 What can be seen on an unlocked device
 
-Event titles, times, first names and chore counts, by everybody who sees the Home Screen. The person puts the widget there, and it shows what the app shows without a PIN. The gallery text says it: "Shows event titles on your Home Screen."
+Event titles, times, first names and chore counts, by everybody who sees the Home Screen. The person puts the widget there, and it shows what the app shows without a PIN. The gallery text says it: "Shows event titles on your Home Screen.", and for the chores "Shows names and chore counts on your Home Screen."
 
 - **PIN:** it guards deleting and settings, never looking (`lib/pin-guard.ts`). So nothing of the widget is behind the PIN today, and the widget offers no action that would be.
 - **Hidden calendars:** calendars and subscriptions that are off, and hidden meal categories, are not in the snapshot, because the builder reads through the same providers as the app.
@@ -362,8 +370,8 @@ Every step is one pull request that can be installed. All of W1 to W5 stay behin
 
 ### W5. Chores (sonnet, high)
 
-- **Does:** the third widget from the part of the file that W2 already makes.
-- **Accepted when:** the counts equal those of the Today tile for the same data.
+- **Does:** the third widget from the part of the file that W2 already makes. The reader checks that part for itself (section 2.4). What the widgets share moved to `SharedViews.swift` and `SharedWidgets.swift`.
+- **Accepted when:** the counts equal those of the Today tile for the same data. `snapshot.test.ts` compares them, and `fixtures/chores*.shown.txt` is what the widget says of those files.
 - **On both devices:** tick a chore in the app, look at the widget; tap a person; a new day starts at zero.
 
 ### W6. Release (sonnet, high)

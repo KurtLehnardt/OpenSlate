@@ -131,7 +131,7 @@ If you have a backup, use "Have a backup? Restore from a backup file" on the Wel
 
 ### Home Screen widgets (experimental, off)
 
-A build made with `OPENSLATE_WIDGETS=1` has a widget extension ([`docs/specs/widgets.md`](docs/specs/widgets.md)). It holds two calendar widgets for iOS 17 and later: "Next event" (small) and "Today" (medium and large); the chore widget follows. They read one file with the household's next seven days (event titles and times, names and chore counts), which the app writes; it stays on the device, outside device backups, and Erase all data deletes it. Without the flag, which is the default, the project has no extension and no App Group.
+A build made with `OPENSLATE_WIDGETS=1` has a widget extension ([`docs/specs/widgets.md`](docs/specs/widgets.md)). It holds three widgets for iOS 17 and later: "Next event" (small), "Today" (medium and large) and "Chores" (small, medium and large). They read one file with the household's next seven days (event titles and times, names and chore counts), which the app writes; it stays on the device, outside device backups, and Erase all data deletes it. Without the flag, which is the default, the project has no extension and no App Group.
 
 ```bash
 OPENSLATE_WIDGETS=1 TEAM_ID=ABCDE12345 ./scripts/ios-device-install.sh

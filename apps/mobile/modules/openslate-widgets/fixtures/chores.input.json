@@ -1,0 +1,387 @@
+{
+  "now": "2027-05-13T15:40",
+  "timezone": "America/New_York",
+  "members": [
+    {
+      "id": "m1",
+      "name": "Mia",
+      "color": "#EC4899"
+    },
+    {
+      "id": "m2",
+      "name": "Leo",
+      "color": "#10B981"
+    },
+    {
+      "id": "m3",
+      "name": "Maximiliana-Josephine",
+      "color": "#F59E0B"
+    },
+    {
+      "id": "m4",
+      "name": "Ada",
+      "color": "#8B5CF6"
+    },
+    {
+      "id": "m5",
+      "name": "Sam",
+      "color": "#3B82F6"
+    },
+    {
+      "id": "m6",
+      "name": "Noor",
+      "color": "#EF4444"
+    }
+  ],
+  "events": [],
+  "tasks": [
+    {
+      "id": "m1-0",
+      "members": [
+        "m1"
+      ],
+      "repeat": "daily",
+      "due": "2027-05-01",
+      "done": [
+        {
+          "at": "2027-05-13T07:30",
+          "by": "m1"
+        }
+      ]
+    },
+    {
+      "id": "m1-1",
+      "members": [
+        "m1"
+      ],
+      "repeat": "daily",
+      "due": "2027-05-01",
+      "done": [
+        {
+          "at": "2027-05-13T07:30",
+          "by": "m1"
+        }
+      ]
+    },
+    {
+      "id": "m1-2",
+      "members": [
+        "m1"
+      ],
+      "repeat": "daily",
+      "due": "2027-05-01",
+      "done": [
+        {
+          "at": "2027-05-13T07:30",
+          "by": "m1"
+        }
+      ]
+    },
+    {
+      "id": "m1-3",
+      "members": [
+        "m1"
+      ],
+      "repeat": "daily",
+      "due": "2027-05-01",
+      "done": [
+        {
+          "at": "2027-05-13T07:30",
+          "by": "m1"
+        }
+      ]
+    },
+    {
+      "id": "m1-4",
+      "members": [
+        "m1"
+      ],
+      "repeat": "daily",
+      "due": "2027-05-01",
+      "done": [
+        {
+          "at": "2027-05-13T07:30",
+          "by": "m1"
+        }
+      ]
+    },
+    {
+      "id": "m2-0",
+      "members": [
+        "m2"
+      ],
+      "repeat": "daily",
+      "due": "2027-05-01",
+      "done": [
+        {
+          "at": "2027-05-13T07:30",
+          "by": "m2"
+        }
+      ]
+    },
+    {
+      "id": "m2-1",
+      "members": [
+        "m2"
+      ],
+      "repeat": "daily",
+      "due": "2027-05-01",
+      "done": [
+        {
+          "at": "2027-05-13T07:30",
+          "by": "m2"
+        }
+      ]
+    },
+    {
+      "id": "m2-2",
+      "members": [
+        "m2"
+      ],
+      "repeat": "daily",
+      "due": "2027-05-01",
+      "done": [
+        {
+          "at": "2027-05-13T07:30",
+          "by": "m2"
+        }
+      ]
+    },
+    {
+      "id": "m2-3",
+      "members": [
+        "m2"
+      ],
+      "repeat": "daily",
+      "due": "2027-05-01",
+      "done": [
+        {
+          "at": "2027-05-13T07:30",
+          "by": "m2"
+        }
+      ]
+    },
+    {
+      "id": "m2-4",
+      "members": [
+        "m2"
+      ],
+      "repeat": "daily",
+      "due": "2027-05-01",
+      "done": [
+        {
+          "at": "2027-05-13T07:30",
+          "by": "m2"
+        }
+      ]
+    },
+    {
+      "id": "m2-5",
+      "members": [
+        "m2"
+      ],
+      "repeat": "daily",
+      "due": "2027-05-01",
+      "done": [
+        {
+          "at": "2027-05-13T07:30",
+          "by": "m2"
+        }
+      ]
+    },
+    {
+      "id": "m2-6",
+      "members": [
+        "m2"
+      ],
+      "repeat": "daily",
+      "due": "2027-05-01",
+      "done": [
+        {
+          "at": "2027-05-13T07:30",
+          "by": "m2"
+        }
+      ]
+    },
+    {
+      "id": "m2-7",
+      "members": [
+        "m2"
+      ],
+      "repeat": "daily",
+      "due": "2027-05-01",
+      "done": [
+        {
+          "at": "2027-05-13T07:30",
+          "by": "m2"
+        }
+      ]
+    },
+    {
+      "id": "m2-8",
+      "members": [
+        "m2"
+      ],
+      "repeat": "daily",
+      "due": "2027-05-01",
+      "done": [
+        {
+          "at": "2027-05-13T07:30",
+          "by": "m2"
+        }
+      ]
+    },
+    {
+      "id": "m2-9",
+      "members": [
+        "m2"
+      ],
+      "repeat": "daily",
+      "due": "2027-05-01",
+      "done": [
+        {
+          "at": "2027-05-13T07:30",
+          "by": "m2"
+        }
+      ]
+    },
+    {
+      "id": "m2-10",
+      "members": [
+        "m2"
+      ],
+      "repeat": "daily",
+      "due": "2027-05-01"
+    },
+    {
+      "id": "m2-11",
+      "members": [
+        "m2"
+      ],
+      "repeat": "daily",
+      "due": "2027-05-01"
+    },
+    {
+      "id": "m3-0",
+      "members": [
+        "m3"
+      ],
+      "repeat": "daily",
+      "due": "2027-05-01",
+      "done": [
+        {
+          "at": "2027-05-13T07:30",
+          "by": "m3"
+        }
+      ]
+    },
+    {
+      "id": "m3-1",
+      "members": [
+        "m3"
+      ],
+      "repeat": "daily",
+      "due": "2027-05-01"
+    },
+    {
+      "id": "m4-0",
+      "members": [
+        "m4"
+      ],
+      "repeat": "daily",
+      "due": "2027-05-01"
+    },
+    {
+      "id": "m4-1",
+      "members": [
+        "m4"
+      ],
+      "repeat": "daily",
+      "due": "2027-05-01"
+    },
+    {
+      "id": "m4-2",
+      "members": [
+        "m4"
+      ],
+      "repeat": "daily",
+      "due": "2027-05-01"
+    },
+    {
+      "id": "m5-0",
+      "members": [
+        "m5"
+      ],
+      "repeat": "daily",
+      "due": "2027-05-01",
+      "done": [
+        {
+          "at": "2027-05-13T07:30",
+          "by": "m5"
+        }
+      ]
+    },
+    {
+      "id": "m5-1",
+      "members": [
+        "m5"
+      ],
+      "repeat": "daily",
+      "due": "2027-05-01",
+      "done": [
+        {
+          "at": "2027-05-13T07:30",
+          "by": "m5"
+        }
+      ]
+    },
+    {
+      "id": "m5-2",
+      "members": [
+        "m5"
+      ],
+      "repeat": "daily",
+      "due": "2027-05-01"
+    },
+    {
+      "id": "m5-3",
+      "members": [
+        "m5"
+      ],
+      "repeat": "daily",
+      "due": "2027-05-01"
+    },
+    {
+      "id": "m5-4",
+      "members": [
+        "m5"
+      ],
+      "repeat": "daily",
+      "due": "2027-05-01"
+    },
+    {
+      "id": "m6-0",
+      "members": [
+        "m6"
+      ],
+      "repeat": "daily",
+      "due": "2027-05-01",
+      "done": [
+        {
+          "at": "2027-05-13T07:30",
+          "by": "m6"
+        }
+      ]
+    },
+    {
+      "id": "any-0",
+      "repeat": "daily",
+      "due": "2027-05-01"
+    },
+    {
+      "id": "any-1",
+      "repeat": "daily",
+      "due": "2027-05-01"
+    }
+  ]
+}

@@ -100,3 +100,35 @@ at +548400 s
  (Open OpenSlate to update)
 again: +86400 s
 at the end of the file: Open OpenSlate to update
+chores:
+at +0 s [As of 3:40 PM] -> skylite:///(tabs)/tasks?wall=1&from=today
+  M Mia: 1 of 2 -> skylite:///(tabs)/tasks?wall=1&member=m1&from=today
+  - Anyone: 0 of 1 -> skylite:///(tabs)/tasks?wall=1&member=anyone&from=today
+  small 2 +0, medium 2 +0, large 2 +0
+at +30000 s [As of Thursday] -> skylite:///(tabs)/tasks?wall=1&from=today
+  M Mia: 0 of 2 -> skylite:///(tabs)/tasks?wall=1&member=m1&from=today
+  L Leo: 0 of 1 -> skylite:///(tabs)/tasks?wall=1&member=m2&from=today
+  - Anyone: 0 of 1 -> skylite:///(tabs)/tasks?wall=1&member=anyone&from=today
+  small 3 +0, medium 3 +0, large 3 +0
+at +116400 s [As of Thursday] -> skylite:///(tabs)/tasks?wall=1&from=today
+  M Mia: 0 of 2 -> skylite:///(tabs)/tasks?wall=1&member=m1&from=today
+  - Anyone: 0 of 1 -> skylite:///(tabs)/tasks?wall=1&member=anyone&from=today
+  small 2 +0, medium 2 +0, large 2 +0
+at +202800 s [As of Thursday] -> skylite:///(tabs)/tasks?wall=1&from=today
+  M Mia: 0 of 2 -> skylite:///(tabs)/tasks?wall=1&member=m1&from=today
+  - Anyone: 0 of 1 -> skylite:///(tabs)/tasks?wall=1&member=anyone&from=today
+  small 2 +0, medium 2 +0, large 2 +0
+at +289200 s [As of Thursday] -> skylite:///(tabs)/tasks?wall=1&from=today
+  M Mia: 0 of 2 -> skylite:///(tabs)/tasks?wall=1&member=m1&from=today
+  - Anyone: 0 of 1 -> skylite:///(tabs)/tasks?wall=1&member=anyone&from=today
+  small 2 +0, medium 2 +0, large 2 +0
+at +375600 s [As of Thursday] -> skylite:///(tabs)/tasks?wall=1&from=today
+  M Mia: 0 of 2 -> skylite:///(tabs)/tasks?wall=1&member=m1&from=today
+  - Anyone: 0 of 1 -> skylite:///(tabs)/tasks?wall=1&member=anyone&from=today
+  small 2 +0, medium 2 +0, large 2 +0
+at +462000 s [As of Thursday] -> skylite:///(tabs)/tasks?wall=1&from=today
+  M Mia: 0 of 2 -> skylite:///(tabs)/tasks?wall=1&member=m1&from=today
+  - Anyone: 0 of 1 -> skylite:///(tabs)/tasks?wall=1&member=anyone&from=today
+  small 2 +0, medium 2 +0, large 2 +0
+at +548400 s (Open OpenSlate to update)
+again: +86400 s

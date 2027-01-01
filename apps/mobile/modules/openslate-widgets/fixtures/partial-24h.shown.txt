@@ -53,3 +53,20 @@ at +528600 s
  (Open OpenSlate to update)
 again: +86400 s
 at the end of the file: Open OpenSlate to update
+chores:
+at +0 s [As of 21:10] (No chores today) -> skylite:///(tabs)/tasks?wall=1&from=today
+  small 0 +0, medium 0 +0, large 0 +0
+at +10200 s [As of Thursday] (No chores today) -> skylite:///(tabs)/tasks?wall=1&from=today
+  small 0 +0, medium 0 +0, large 0 +0
+at +96600 s [As of Thursday] (No chores today) -> skylite:///(tabs)/tasks?wall=1&from=today
+  small 0 +0, medium 0 +0, large 0 +0
+at +183000 s [As of Thursday] (No chores today) -> skylite:///(tabs)/tasks?wall=1&from=today
+  small 0 +0, medium 0 +0, large 0 +0
+at +269400 s [As of Thursday] (No chores today) -> skylite:///(tabs)/tasks?wall=1&from=today
+  small 0 +0, medium 0 +0, large 0 +0
+at +355800 s [As of Thursday] (No chores today) -> skylite:///(tabs)/tasks?wall=1&from=today
+  small 0 +0, medium 0 +0, large 0 +0
+at +442200 s [As of Thursday] (No chores today) -> skylite:///(tabs)/tasks?wall=1&from=today
+  small 0 +0, medium 0 +0, large 0 +0
+at +528600 s (Open OpenSlate to update)
+again: +86400 s

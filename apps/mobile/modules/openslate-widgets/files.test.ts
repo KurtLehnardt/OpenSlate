@@ -17,6 +17,11 @@ const REQUIRED = [
   'target/OpenSlateWidgetsBundle.swift',
   'target/CalendarViews.swift',
   'target/CalendarWidgets.swift',
+  'target/ChoreContent.swift',
+  'target/ChoreViews.swift',
+  'target/ChoreWidgets.swift',
+  'target/SharedViews.swift',
+  'target/SharedWidgets.swift',
   'target/WidgetContent.swift',
   'target/WidgetReader.swift',
 ]
@@ -102,7 +107,7 @@ describe('openslate-widgets native files', () => {
   })
 
   it("the widgets have the colours of the app's Light and Dark themes", () => {
-    const views = read('target/CalendarViews.swift')
+    const views = read('target/SharedViews.swift')
     for (const theme of ['light', 'dark'] as const) {
       const tuple = new RegExp(`static let ${theme} = \\((.+)\\)`).exec(views)![1]
       const colors = Object.fromEntries([...tuple.matchAll(/(\w+): "(#\w{6})"/g)].map((m) => [m[1], m[2]]))
@@ -118,17 +123,24 @@ describe('openslate-widgets native files', () => {
     }
   })
 
-  it('every title, time and count of the family is hidden where iOS asks for privacy', () => {
-    const lines = read('target/CalendarViews.swift').split('\n')
-    const family = lines.filter((line) => /Text\((?:row\.)?line\.(?:title|lead|time)\)|Text\(WidgetWords\.more|Text\(text\)\.font\(\.subheadline\)/.test(line))
-    expect(family).toHaveLength(7)
+  it('every title, time, name and count of the family is hidden where iOS asks for privacy', () => {
+    const lines = ['CalendarViews', 'SharedViews', 'ChoreViews'].flatMap((file) => read(`target/${file}.swift`).split('\n'))
+    const family = lines.filter((line) => /Text\((?:row\.)?line\.(?:title|lead|time)\)|Text\(WidgetWords\.more|Text\(text\)\.font\(\.subheadline\)|Text\((?:row\.name|mark|count)\)/.test(line))
+    // Seven of the calendar widgets and "+ N more"; the name, the letter and the count of a chore row.
+    expect(family).toHaveLength(10)
     for (const line of family) expect(line).toContain('.privacySensitive()')
+  })
+
+  it('the bar and the check mark of a chore row say nothing where the content is hidden', () => {
+    const views = read('target/ChoreViews.swift')
+    expect(views).toContain('redaction.contains(.privacy) ? 0 : row.share')
+    expect(views).toContain('words(row.count, done: row.isDone && !redaction.contains(.privacy))')
   })
 
   // swift.test.ts draws the pictures only on request; this mistake cut the sentences at large text.
   it('the notices are given the height of the widget, so that they can choose what fits', () => {
-    const views = read('target/CalendarViews.swift')
-    const notice = views.slice(views.indexOf('private struct Notice'), views.indexOf('struct NextEventView'))
+    const views = read('target/SharedViews.swift')
+    const notice = views.slice(views.indexOf('struct Notice'))
     expect(notice).toContain('Fitting(')
     // The words themselves keep their full height; nothing around the choice does.
     expect(notice.match(/\.fixedSize\(/g)).toHaveLength(1)
@@ -137,6 +149,7 @@ describe('openslate-widgets native files', () => {
   // Seen in the pictures at large text: "+ 3 m…" beside "As of Thursday".
   it('the count beside the heading of the medium widget keeps its width', () => {
     expect(read('target/CalendarViews.swift')).toContain('More(content.hidden).fixedSize().layoutPriority(3)')
+    expect(read('target/ChoreViews.swift')).toContain('More(hidden).fixedSize().layoutPriority(3)')
   })
 
   it('the sentences of the widgets are those of the specification', () => {

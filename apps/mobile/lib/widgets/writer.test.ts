@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SnapshotInput } from './snapshot'
 import { fakeFile, type FakeFile } from './testing/fake-file'
 import { inputOf, instant, type HouseholdDescription } from './testing/household'
-import { createWidgetWriter, NATIVE_WAIT_MS, OLD_FILE_MS, type LoadedInput, type WidgetWriter } from './writer'
+import { createWidgetWriter, partsOf, NATIVE_WAIT_MS, OLD_FILE_MS, type LoadedInput, type WidgetWriter } from './writer'
 
 const ZONE = 'America/New_York'
 const KINDS = { calendar: ['Next', 'Today'], chores: ['Chores'], everyWrite: ['Test'] }
@@ -117,6 +117,14 @@ describe('a run', () => {
     tick()
     await writer.run()
     expect(file.reloads.slice(1)).toEqual([['Next', 'Today', 'Test'], ['Chores', 'Test']])
+  })
+
+  it('draws the chore widget again when only the end of the file moved, which it shows as "Open OpenSlate to update"', async () => {
+    await writer.run()
+    const snapshot = file.snapshot()
+    const shorter = { ...snapshot, until: snapshot.until - 1 }
+    expect(partsOf(shorter).chores).not.toBe(partsOf(snapshot).chores)
+    expect(partsOf(shorter).calendar).not.toBe(partsOf(snapshot).calendar)
   })
 
   it.each([

@@ -3,6 +3,7 @@
  * must have a way out, although nothing is behind it. Today is Tuesday, 1 December 2026.
  */
 import { expect, it } from 'vitest'
+import { choreWallHref } from '../../lib/today/chores'
 import { DEVICE_REF, ICS_EVENT_KEY, ID, seedEverything, withDeviceCalendar } from '../dataflow/fixture'
 import { renderApp, type App } from '../harness/app'
 
@@ -88,9 +89,24 @@ it('the other screens a widget opens have their own way on', async () => {
   await app.relaunch('/(tabs)/meals?week=2026-12-14')
   expect(app.screen.queryByLabel('Lists tab')).not.toBeNull()
   expect(app.route().params.week).toBeUndefined()
-  // The chore wall the chore widget will open (lib/today/chores.ts choreWallHref): its Exit leaves it.
-  await app.relaunch(`/(tabs)/tasks?wall=1&member=${ID.bo}&from=today`)
+})
+
+// The links of the chore widget (lib/widgets/snapshot.ts): the widget itself, a person's row, "Anyone", and the row of a
+// person who was removed after the file was written.
+it('the chore wall opened by a link of the chore widget has its own way on', async () => {
+  const app = await start()
+  for (const link of [choreWallHref(), choreWallHref(ID.bo), choreWallHref('anyone'), choreWallHref('no-such-member')]) {
+    await app.relaunch(link)
+    expect(app.screen.queryByLabel('Exit wall display'), link).not.toBeNull()
+    await app.press('Exit wall display')
+    expect(app.screen.queryByLabel('Exit wall display'), link).toBeNull()
+    expect(app.screen.queryByLabel('Lists tab'), link).not.toBeNull()
+  }
+})
+
+it('on a device that starts on Today, Exit of that wall leads there', async () => {
+  const app = await renderApp({ seed: seedEverything, start: 'default' })
+  await app.relaunch(choreWallHref(ID.bo))
   await app.press('Exit wall display')
-  expect(app.screen.queryByLabel('Exit wall display')).toBeNull()
-  expect(app.screen.queryByLabel('Lists tab')).not.toBeNull()
+  expect(app.route().pathname).toBe('/today')
 })
