@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 
 vi.mock('expo-secure-store', () => ({}))
-const { CONSENT_VERSION } = await import('./guard')
+const { CONSENT_VERSION, DOCUMENT_CONSENT_VERSION } = await import('./guard')
 const { fail } = await import('./errors')
 const { PROVIDERS, infoOf } = await import('./providers')
 const { HOME, OWN } = await import('./testing/fakes')
@@ -38,6 +38,10 @@ it('tells a consent of now from an old one', () => {
   expect(consentState({ ...consent, version: CONSENT_VERSION + 1 }, 'anthropic')).toBe('outdated')
   expect(consentState({ ...consent, provider: 'openai' }, 'anthropic')).toBe('outdated')
   expect(consentState(consent, 'openai')).toBe('outdated')
+  const documents = { version: DOCUMENT_CONSENT_VERSION, at: 'x' }
+  expect([consentState(consent, 'anthropic', 'documents'), consentState({ ...consent, documents }, 'anthropic', 'documents')]).toEqual(['none', 'given'])
+  expect(consentState({ ...consent, documents: { version: DOCUMENT_CONSENT_VERSION + 1, at: 'x' } }, 'anthropic', 'documents')).toBe('outdated')
+  expect([consentState({ ...consent, documents }, 'openai', 'documents'), consentState({ ...consent, version: 0, documents }, 'anthropic')]).toEqual(['outdated', 'none'])
   const own = { ...consent, provider: 'compatible' as const, origin: OWN.origin }
   expect([consentState(own, OWN), consentState(own, HOME), consentState(own, null), consentState({ ...own, origin: undefined }, OWN)]).toEqual(['given', 'outdated', 'outdated', 'outdated'])
 })

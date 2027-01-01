@@ -9,9 +9,9 @@ import type { Driver } from '../db/driver'
 import { KV_KEYS, kvGet, kvRemove, kvSet } from '../db/kv'
 import { aiInThisBuild } from './build'
 import { readAddress, type OwnAddress } from './address'
-import { CONSENT_VERSION, type AiConsent, type AiGate } from './guard'
+import { CONSENT_VERSION, DOCUMENT_CONSENT_VERSION, isConsentFor, type AiConsent, type AiGate } from './guard'
 import { PROVIDER_IDS } from './keys'
-import { ANSWER_FORMS, originOf, providerOf, type AnswerForm, type CompanyId, type ModelInfo, type ProviderId, type ReadsImages, type Receiver, type Usage } from './types'
+import { ANSWER_FORMS, originOf, providerOf, type AnswerForm, type CompanyId, type ConsentKind, type ModelInfo, type ProviderId, type ReadsImages, type Receiver, type Usage } from './types'
 
 export const DEFAULT_PROVIDER: ProviderId = 'anthropic'
 
@@ -53,14 +53,28 @@ export async function setAiLabs(d: Driver, on: boolean): Promise<void> {
 export async function readAiConsent(d: Driver): Promise<AiConsent | null> {
   const c = await readObject(d, KV_KEYS.aiConsent)
   if (!c || !isProvider(c.provider) || typeof c.version !== 'number' || typeof c.at !== 'string') return null
-  return { provider: c.provider, version: c.version, at: c.at, ...(typeof c.origin === 'string' ? { origin: c.origin } : {}) }
+  const documents = c.documents as { version?: unknown; at?: unknown } | null | undefined
+  return {
+    provider: c.provider,
+    version: c.version,
+    at: c.at,
+    ...(typeof c.origin === 'string' ? { origin: c.origin } : {}),
+    ...(typeof documents?.version === 'number' && typeof documents.at === 'string' ? { documents: { version: documents.version, at: documents.at } } : {}),
+  }
 }
 
-/** A parent read the text of this version of the app and agreed. */
-export async function giveAiConsent(d: Driver, to: Receiver, now: Date): Promise<void> {
+/** A parent read the text of this version of the app for this kind and agreed. What was agreed for the other kind stays, for the same receiver. */
+export async function giveAiConsent(d: Driver, to: Receiver, now: Date, kind: ConsentKind = 'recipes'): Promise<void> {
   const origin = originOf(to)
-  const consent: AiConsent = { provider: providerOf(to), version: CONSENT_VERSION, at: now.toISOString(), ...(origin === null ? {} : { origin }) }
-  await kvSet(d, KV_KEYS.aiConsent, JSON.stringify(consent))
+  const at = now.toISOString()
+  await d.tx(async (t) => {
+    const stored = await readAiConsent(t)
+    const before = stored && isConsentFor(stored, to) ? stored : null
+    const recipes = kind === 'recipes' ? { version: CONSENT_VERSION, at } : { version: before?.version ?? 0, at: before?.at ?? at }
+    const documents = kind === 'documents' ? { version: DOCUMENT_CONSENT_VERSION, at } : before?.documents
+    const consent: AiConsent = { provider: providerOf(to), ...recipes, ...(origin === null ? {} : { origin }), ...(documents ? { documents } : {}) }
+    await kvSet(t, KV_KEYS.aiConsent, JSON.stringify(consent))
+  })
 }
 
 /** The guard hears of it through the change bus and stops a running request. */

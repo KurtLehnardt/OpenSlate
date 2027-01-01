@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ActivityIndicator,
+  Alert,
+  AppState,
   FlatList,
   Modal,
   ScrollView,
@@ -14,15 +16,23 @@ import * as Calendar from 'expo-calendar'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { Stack, useRouter } from 'expo-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useAnnounce } from '../../hooks/useAnnounce'
+import { useDocumentProvider } from '../../hooks/useDocumentProvider'
 import { usePresented } from '../../hooks/usePresented'
+import { useListsQuery } from '../../hooks/queries/useListsQuery'
+import { useSendDocument, type DocumentResult } from '../../hooks/useSendDocument'
+import { PREPARING_PHOTOS } from '../../hooks/useSendPhotos'
 import { useHousehold } from '../../contexts/HouseholdContext'
 import { useCalendarTargets } from '../../hooks/useDeviceCalendars'
 import { MIN_TAP_TARGET, spacing, useAppTheme, type Palette } from '../../theme'
 import { useContentStyle } from '../../components/layout/ScreenContainer'
+import { SendPhotoSheets } from '../../components/ai/SendPhotoSheets'
+import { ExtraRow } from '../../components/event-import/ExtraRow'
 import EventForm from '../../components/events/EventForm'
 import { ReviewRow } from '../../components/event-import/ReviewRow'
-import { openAppSettings } from '../../components/recipes/importPhoto'
-import { pdfReadingAvailable, pickPdfText, pickPhotoText, type PickedText } from '../../components/event-import/pickers'
+import { discardPagePhotos, openAppSettings } from '../../components/recipes/importPhoto'
+import { pdfReadingAvailable, pickDocumentPhoto, pickPdfText, pickPhotoText, type PickedText } from '../../components/event-import/pickers'
+import { suggestionsFrom } from '../../lib/ai/extract'
 import { getRepos } from '../../lib/db/client'
 import { householdTodayKey } from '../../lib/dates'
 import { createEvent, deleteEvent, eventFieldsFromForm } from '../../lib/event-series'
@@ -36,11 +46,20 @@ import { parseEvents } from '../../lib/event-import/parse'
 import { addBatch, undoBatch, type AddDeps, type CreatedRef } from '../../lib/event-import/add-batch'
 import { candidateDays, deviceEventToExisting, loadExistingKeys } from '../../lib/event-import/existing'
 import {
-  addLabel, applyExisting, canAdd as canAddNow, daysWithEdited, itemsFromCandidates, selectedItems, setAllChecked, toggleItem, updateItemValues,
+  applyExisting, canAdd as canAddNow, daysWithEdited, itemsFromCandidates, selectedItems, setAllChecked, toggleItem, updateItemValues,
   type ExistingEvent, type ReviewItem, type ReviewValues,
 } from '../../lib/event-import/review'
+import {
+  addAllLabel, addExtras, countWords, renameExtra, reviewOfSuggestions, selectedExtras, setAllExtras, toggleExtra, undoExtras,
+  type ExtraItem, type ExtraRef,
+} from '../../lib/event-import/extras'
+import { SERVICE_HINT, foundNotes, nothingFoundText, readPhotoLabel, readTextLabel, readingDocumentText } from '../../lib/event-import/service-words'
 import type { SkippedLine } from '../../lib/event-import/types'
+import { GROCERIES_LIST_NAME } from '../../lib/list-types'
+import { resolveTargetListId } from '../../lib/meal-plan/review'
+import { resolveMealPlanSettings } from '../../lib/meal-plan/settings'
 import type { PhotoSource } from '../../lib/recipe-import/photo-flow'
+import { endedText, readerName } from '../../lib/recipe-import/service-words'
 
 type Phase = 'source' | 'review' | 'added'
 
@@ -49,9 +68,14 @@ const MAX_SKIPPED_SHOWN = 8
 /**
  * Import events (Calendar "+" menu). The text of a photo, a PDF or a paste is
  * found by the pure parser in lib/event-import, shown for review, and only the
- * ticked events are saved when the person taps Add. Everything happens on the
+ * ticked events are saved when the person taps Add. That happens on the
  * device: photos are read with Apple Vision, a PDF with PDFKit, and nothing is
  * sent anywhere. Photos are not kept.
+ *
+ * When the family's own AI service is set up, it can read the text or a photo
+ * instead. A parent sees and approves each one (hooks/useSendDocument.ts).
+ * Its suggestions, which can be chores and list items too, come to the same
+ * review, and there nothing is ticked until the person ticks it.
  */
 export default function ImportEventsScreen() {
   const router = useRouter()
@@ -81,16 +105,39 @@ export default function ImportEventsScreen() {
   const [editingId, setEditingId] = useState<string | null>(null)
   const [created, setCreated] = useState<CreatedRef[]>([])
   const [outcome, setOutcome] = useState<string | null>(null)
+  /** Chores and list items, which only the AI service finds. */
+  const [extras, setExtras] = useState<ExtraItem[]>([])
+  const [createdExtras, setCreatedExtras] = useState<ExtraRef[]>([])
+  const [listId, setListId] = useState<string | null>(null)
+  /** Whether the review shows what the AI service found, or what the app found itself. */
+  const [byService, setByService] = useState(false)
+  const provider = useDocumentProvider()
+  const { question, preparing, asking, sendText, sendPhoto, answer, hide } = useSendDocument()
   const editorVisible = usePresented(editingId !== null)
 
   const mounted = useRef(true)
   const running = useRef(false)
+  // The service is being asked. `sent`: the request is out, so it can cost something.
+  const service = useRef<AbortController | null>(null)
+  const sent = useRef(false)
+  sent.current = asking !== null
   useEffect(
     () => () => {
       mounted.current = false
+      service.current?.abort()
     },
     []
   )
+  useEffect(() => {
+    const app = AppState.addEventListener('change', (next) => {
+      if (next !== 'background' || !service.current) return
+      if (sent.current) setMessage(endedText('background'))
+      service.current.abort()
+    })
+    return () => app.remove()
+  }, [])
+  const askingText = preparing ? PREPARING_PHOTOS : asking && readingDocumentText(asking)
+  useAnnounce(askingText)
 
   const chosenCalendar = calendarId ?? defaultId
   const deviceTarget = chosenCalendar !== LOCAL_TARGET
@@ -104,6 +151,10 @@ export default function ImportEventsScreen() {
   const tz = timezone ?? null
   const pdfOk = pdfReadingAvailable()
   const todayKey = householdTodayKey(tz)
+  const { data: knownLists } = useListsQuery()
+  const lists = knownLists ?? []
+  // The same list as for the meal plan, unless another one is chosen here and still there. Null: a shopping list is made.
+  const targetListId = lists.find((l) => l.id === listId)?.id ?? resolveTargetListId(resolveMealPlanSettings(household?.settings).listId, lists)
 
   // ---- Reading a source ----
 
@@ -161,6 +212,8 @@ export default function ImportEventsScreen() {
       setExisting(new Set())
       setDays(candidateDays(parsed.candidates))
       setItems(itemsFromCandidates(parsed.candidates, new Set()))
+      setExtras([])
+      setByService(false)
       setSkipped(parsed.skipped)
       setNotes(sourceNote ? [...parsed.notes, sourceNote] : parsed.notes)
       setPhase('review')
@@ -170,9 +223,77 @@ export default function ImportEventsScreen() {
     }
   }, [text, household?.id, tz, sourceNote])
 
+  // ---- Asking the AI service ----
+
+  const askService = async (start: (signal: AbortSignal) => Promise<DocumentResult>, more: string[] = []) => {
+    if (running.current || !household?.id) return
+    running.current = true
+    setBusy(true)
+    setMessage(null)
+    setCameraDenied(false)
+    const { signal } = (service.current = new AbortController())
+    try {
+      const result = await start(signal)
+      if (!mounted.current || signal.aborted) return
+      if (result.kind === 'failed') setMessage(result.text)
+      if (result.kind !== 'read') return
+      const found = suggestionsFrom(result.answer, householdTodayKey(tz))
+      const review = reviewOfSuggestions(found)
+      if (found.suggestions.length === 0 && found.unplaced.length === 0) {
+        setMessage(nothingFoundText(result.by, found.dropped))
+        return
+      }
+      setExisting(new Set())
+      setDays(review.days)
+      setItems(review.items)
+      setExtras(review.extras)
+      setByService(true)
+      setSkipped(review.skipped)
+      setNotes([...foundNotes(result.by, { dropped: found.dropped, cut: result.cut }), ...more])
+      setPhase('review')
+    } finally {
+      service.current = null
+      running.current = false
+      if (mounted.current) setBusy(false)
+    }
+  }
+
+  const askAboutText = () => void askService((signal) => sendText(text, signal), sourceNote ? [sourceNote] : [])
+
+  const askAboutPhoto = (source: PhotoSource) =>
+    void askService(async (signal) => {
+      const picked = await pickDocumentPhoto(source)
+      if (picked.kind !== 'picked') {
+        if (picked.kind === 'cancelled') return { kind: 'stopped' }
+        if (mounted.current) setCameraDenied(picked.kind === 'denied')
+        return { kind: 'failed', text: picked.message }
+      }
+      try {
+        return await sendPhoto(picked.photo, signal)
+      } finally {
+        discardPagePhotos([picked.photo])
+      }
+    })
+
+  const choosePhotoSource = (label: string) =>
+    Alert.alert(label, undefined, [
+      { text: 'Take photo', onPress: () => askAboutPhoto('camera') },
+      { text: 'Choose photo', onPress: () => askAboutPhoto('library') },
+      { text: 'Cancel', style: 'cancel' },
+    ])
+
+  const stopService = () => {
+    if (sent.current) setMessage(endedText('cancel'))
+    service.current?.abort()
+  }
+
   // Which of the found events are already on the calendar: OpenSlate's and the chosen device calendar's. Read only.
   useEffect(() => {
-    if (phase !== 'review' || !household?.id || days.length === 0) return
+    if (phase !== 'review' || !household?.id || days.length === 0) {
+      // A check that was stopped must not hold back Add for chores and list items.
+      setChecking(false)
+      return
+    }
     let cancelled = false
     setChecking(true)
     const householdId = household.id
@@ -227,6 +348,10 @@ export default function ImportEventsScreen() {
   )
 
   const selected = selectedItems(items)
+  const onExtraToggle = useCallback((id: string) => setExtras((prev) => toggleExtra(prev, id)), [])
+  const onExtraTitle = useCallback((id: string, title: string) => setExtras((prev) => renameExtra(prev, id, title)), [])
+  const chosenExtras = selectedExtras(extras)
+  const selectedCount = selected.length + chosenExtras.length
   const editing = items.find((i) => i.id === editingId) ?? null
 
   // ---- Adding and undoing ----
@@ -269,22 +394,42 @@ export default function ImportEventsScreen() {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ['events', household?.id] }),
       queryClient.invalidateQueries({ queryKey: ['external-events'] }),
+      queryClient.invalidateQueries({ queryKey: ['tasks', household?.id] }),
+      queryClient.invalidateQueries({ queryKey: ['lists', household?.id] }),
+      queryClient.invalidateQueries({ queryKey: ['list-detail'] }),
     ])
   }, [queryClient, household?.id])
 
   const add = useCallback(async () => {
-    if (running.current || selected.length === 0) return
+    const householdId = household?.id
+    if (running.current || selectedCount === 0 || !householdId) return
     running.current = true
     setBusy(true)
     try {
+      // The list on the screen can be gone, deleted on another device. Nothing goes to another one that nobody chose.
+      if (targetListId !== null && chosenExtras.some((e) => e.kind === 'list_item') && !(await (await getRepos()).lists.get(targetListId))) {
+        await queryClient.invalidateQueries({ queryKey: ['lists', householdId] })
+        if (mounted.current) Alert.alert('This list is no longer there', 'Nothing was added. Check which list is chosen now, then tap Add again.')
+        return
+      }
       const result = await addBatch(items, { calendarId: chosenCalendar, localTarget: LOCAL_TARGET, memberIds: deviceTarget ? [] : memberIds, defaultReminderMinutes: defaultReminder }, deps)
+      // In a transaction of their own: a device calendar cannot be part of one.
+      let refs: ExtraRef[] = []
+      if (chosenExtras.length > 0) {
+        try {
+          refs = await (await getRepos()).tx((r) => addExtras(r, chosenExtras, { householdId, memberIds, listId: targetListId }))
+        } catch {
+          for (const { title } of chosenExtras) result.failed.push({ title, message: 'It could not be saved.' })
+        }
+      }
       await refreshCalendar()
       if (!mounted.current) return
       setCreated(result.created)
+      setCreatedExtras(refs)
       const added = result.created.length
       const failed = result.failed.length
       setOutcome(
-        `Added ${added} ${added === 1 ? 'event' : 'events'}.` +
+        `Added ${refs.length > 0 ? countWords(added, chosenExtras) : `${added} ${added === 1 ? 'event' : 'events'}`}.` +
           (failed > 0 ? ` ${failed} could not be added: ${result.failed.map((f) => `${f.title} (${f.message})`).join('; ')}` : '')
       )
       setPhase('added')
@@ -292,26 +437,35 @@ export default function ImportEventsScreen() {
       running.current = false
       if (mounted.current) setBusy(false)
     }
-  }, [items, selected.length, chosenCalendar, deviceTarget, memberIds, defaultReminder, deps, refreshCalendar])
+  }, [household?.id, items, selectedCount, chosenExtras, targetListId, chosenCalendar, deviceTarget, memberIds, defaultReminder, deps, refreshCalendar, queryClient])
 
   const undo = useCallback(async () => {
-    if (running.current || created.length === 0) return
+    if (running.current || created.length + createdExtras.length === 0) return
     running.current = true
     setBusy(true)
     try {
       const r = await undoBatch(created, deps)
+      let extrasLeft = false
+      try {
+        if (createdExtras.length > 0) await (await getRepos()).tx((repos) => undoExtras(repos, createdExtras))
+      } catch {
+        extrasLeft = true
+      }
       await refreshCalendar()
       if (!mounted.current) return
       setCreated([])
+      setCreatedExtras([])
+      const extrasGone = extrasLeft ? [] : createdExtras.flatMap(({ kind }) => (kind === 'list' ? [] : [{ kind }]))
       setOutcome(
-        `Removed ${r.removed} ${r.removed === 1 ? 'event' : 'events'}.` +
-          (r.failed > 0 ? ` ${r.failed} could not be removed. Delete them from the calendar.` : '')
+        `Removed ${countWords(r.removed, extrasGone) || '0 events'}.` +
+          (r.failed > 0 ? ` ${r.failed} could not be removed. Delete them from the calendar.` : '') +
+          (extrasLeft ? ' The chores and list items could not be removed. Delete them where they are.' : '')
       )
     } finally {
       running.current = false
       if (mounted.current) setBusy(false)
     }
-  }, [created, deps, refreshCalendar])
+  }, [created, createdExtras, deps, refreshCalendar])
 
   const pickButton = (label: string, a11y: string, onPress: () => void, disabled = false) => (
     <TouchableOpacity
@@ -348,7 +502,23 @@ export default function ImportEventsScreen() {
             {pickButton('Choose PDF', 'Choose a PDF file', readPdf, !pdfOk)}
           </View>
           {!pdfOk ? <Text style={styles.small}>Reading a PDF needs the latest version of the app.</Text> : null}
-          {busy ? (
+          {provider.photo ? (
+            <View style={styles.buttons}>{pickButton(readPhotoLabel(provider.photo), readPhotoLabel(provider.photo), () => choosePhotoSource(readPhotoLabel(provider.photo!)))}</View>
+          ) : null}
+          {askingText ? (
+            <View style={styles.busyRow} accessibilityLiveRegion="polite">
+              <ActivityIndicator color={accent} />
+              <Text style={[styles.small, styles.grow]}>{askingText}</Text>
+              <TouchableOpacity
+                style={styles.linkButton}
+                onPress={stopService}
+                accessibilityRole="button"
+                accessibilityLabel={asking ? `Stop reading with ${readerName(asking)}` : 'Cancel'}
+              >
+                <Text style={[styles.linkText, { color: colors.textSecondary }]}>Cancel</Text>
+              </TouchableOpacity>
+            </View>
+          ) : busy && !question ? (
             <View style={styles.busyRow} accessibilityLiveRegion="polite">
               <ActivityIndicator color={accent} />
               <Text style={styles.small}>Reading...</Text>
@@ -393,12 +563,20 @@ export default function ImportEventsScreen() {
           >
             <Text style={[styles.primaryText, { color: canFind ? colors.textOnAccent : colors.textDisabled }]}>Find events</Text>
           </TouchableOpacity>
+          {provider.text ? (
+            <>
+              <View style={styles.buttons}>{pickButton(readTextLabel(provider.text), readTextLabel(provider.text), askAboutText, text.trim() === '')}</View>
+              <Text style={styles.small}>{SERVICE_HINT}</Text>
+            </>
+          ) : null}
         </ScrollView>
+        <SendPhotoSheets question={question} onHide={hide} onAnswer={answer} />
       </View>
     )
   }
 
   if (phase === 'added') {
+    const createdCount = created.length + createdExtras.filter((e) => e.kind !== 'list').length
     return (
       <View style={styles.container}>
         {header}
@@ -407,13 +585,13 @@ export default function ImportEventsScreen() {
             {outcome}
           </Text>
           <View style={styles.buttons}>
-            {created.length > 0 ? (
+            {createdCount > 0 ? (
               <TouchableOpacity
                 style={[styles.sourceButton, { borderColor: colors.danger }, busy && styles.disabled]}
                 onPress={() => void undo()}
                 disabled={busy}
                 accessibilityRole="button"
-                accessibilityLabel={`Undo: remove the ${created.length} ${created.length === 1 ? 'event' : 'events'} just added`}
+                accessibilityLabel={`Undo: remove the ${createdCount} ${createdExtras.length > 0 ? (createdCount === 1 ? 'item' : 'items') : createdCount === 1 ? 'event' : 'events'} just added`}
                 accessibilityState={{ disabled: busy }}
               >
                 <Text style={[styles.sourceButtonText, { color: colors.danger }]}>Undo</Text>
@@ -439,20 +617,28 @@ export default function ImportEventsScreen() {
               <Text style={[styles.primaryText, { color: colors.textOnAccent }]}>Done</Text>
             </TouchableOpacity>
           </View>
-          {created.length > 0 ? <Text style={styles.small}>Undo is available until you leave this screen.</Text> : null}
+          {createdCount > 0 ? <Text style={styles.small}>Undo is available until you leave this screen.</Text> : null}
         </ScrollView>
       </View>
     )
   }
 
-  const anyChecked = selected.length > 0
   // Add waits for the Settings reminder, so the events are not saved before their default reminder is known.
-  const canAdd = anyChecked && canAddNow({ selected: selected.length, busy, checking, reminderPending })
+  // Before the lists are read nobody can see where the list items go.
+  const listKnown = knownLists !== undefined || !chosenExtras.some((e) => e.kind === 'list_item')
+  const canAdd = canAddNow({ selected: selectedCount, busy, checking, reminderPending }) && listKnown
+  const tasks = extras.filter((e) => e.kind === 'task')
+  const listItems = extras.filter((e) => e.kind === 'list_item')
+  const foundCount = items.length + extras.length
+  const allChecked = items.every((i) => i.checked) && extras.every((e) => e.checked)
+  const label = addAllLabel(selected.length, chosenExtras.length, extras.length > 0)
 
   const listHeader =
-    items.length === 0 ? (
+    foundCount === 0 ? (
       <Text style={styles.message} accessibilityLiveRegion="polite">
-        No events were found. Go back and check the text: each event needs a date, and a time or a title on the same line.
+        {byService
+          ? 'Nothing was found that can be added.'
+          : 'No events were found. Go back and check the text: each event needs a date, and a time or a title on the same line.'}
       </Text>
     ) : (
       <View>
@@ -463,25 +649,64 @@ export default function ImportEventsScreen() {
         ))}
         <View style={styles.summaryRow}>
           <Text style={styles.heading} accessibilityLiveRegion="polite">
-            {items.length} {items.length === 1 ? 'event' : 'events'} found
+            {countWords(items.length, extras)} found
           </Text>
           <TouchableOpacity
             style={styles.linkButton}
-            onPress={() => setItems((prev) => setAllChecked(prev, !prev.every((p) => p.checked)))}
+            onPress={() => {
+              setItems((prev) => setAllChecked(prev, !allChecked))
+              setExtras((prev) => setAllExtras(prev, !allChecked))
+            }}
             accessibilityRole="button"
-            accessibilityLabel={items.every((i) => i.checked) ? 'Untick all events' : 'Tick all events'}
+            accessibilityLabel={`${allChecked ? 'Untick' : 'Tick'} all${extras.length > 0 ? '' : ' events'}`}
           >
-            <Text style={[styles.linkText, { color: accent }]}>{items.every((i) => i.checked) ? 'Select none' : 'Select all'}</Text>
+            <Text style={[styles.linkText, { color: accent }]}>{allChecked ? 'Select none' : 'Select all'}</Text>
           </TouchableOpacity>
         </View>
       </View>
     )
 
+  const extraRows = (title: string, rows: readonly ExtraItem[]) =>
+    rows.length > 0 ? (
+      <View>
+        <Text style={styles.label}>{title}</Text>
+        {rows.map((e) => (
+          <ExtraRow key={e.id} item={e} today={todayKey} onToggle={onExtraToggle} onTitle={onExtraTitle} />
+        ))}
+      </View>
+    ) : null
+
+  const forEvents = items.length > 0 && !deviceTarget
   const listFooter = (
     <View>
-      {items.length > 0 && !deviceTarget && members.length > 0 ? (
+      {extraRows('Chores', tasks)}
+      {extraRows('List items', listItems)}
+      {listItems.length > 0 ? (
         <>
-          <Text style={styles.label}>Who is it for? (optional)</Text>
+          <Text style={styles.label}>Add the list items to</Text>
+          {knownLists && targetListId === null ? <Text style={styles.small}>{`A new list called ${GROCERIES_LIST_NAME}`}</Text> : null}
+          <View style={styles.chips}>
+            {lists.map((l) => {
+              const on = l.id === targetListId
+              return (
+                <TouchableOpacity
+                  key={l.id}
+                  style={[styles.chip, on && { backgroundColor: accent, borderColor: accent }]}
+                  onPress={() => setListId(l.id)}
+                  accessibilityRole="radio"
+                  accessibilityLabel={`List ${l.name}`}
+                  accessibilityState={{ selected: on }}
+                >
+                  <Text style={[styles.chipText, on && { color: colors.textOnAccent }]}>{l.name}</Text>
+                </TouchableOpacity>
+              )
+            })}
+          </View>
+        </>
+      ) : null}
+      {(forEvents || tasks.length > 0) && members.length > 0 ? (
+        <>
+          <Text style={styles.label}>{forEvents || items.length === 0 ? 'Who is it for? (optional)' : 'Who are the chores for? (optional)'}</Text>
           <View style={styles.chips}>
             {members.map((m) => {
               const on = memberIds.includes(m.id)
@@ -528,7 +753,7 @@ export default function ImportEventsScreen() {
       {skipped.length > 0 ? (
         <View style={styles.skipped}>
           <Text style={styles.label}>
-            {skipped.length} {skipped.length === 1 ? 'line looked' : 'lines looked'} like an event but was left out
+            {byService ? `${skipped.length} left out because of the date` : `${skipped.length} ${skipped.length === 1 ? 'line looked' : 'lines looked'} like an event but was left out`}
           </Text>
           {skipped.slice(0, MAX_SKIPPED_SHOWN).map((s, i) => (
             <Text key={`${i}-${s.line}`} style={styles.small}>
@@ -554,11 +779,11 @@ export default function ImportEventsScreen() {
           onPress={() => void add()}
           disabled={!canAdd}
           accessibilityRole="button"
-          accessibilityLabel={addLabel(selected.length)}
+          accessibilityLabel={label}
           accessibilityState={{ disabled: !canAdd }}
         >
           <Text style={[styles.primaryText, { color: canAdd ? colors.textOnAccent : colors.textDisabled }]}>
-            {addLabel(selected.length)}
+            {label}
           </Text>
         </TouchableOpacity>
       </View>
@@ -620,6 +845,7 @@ const makeStyles = (colors: Palette) =>
     sourceButtonText: { fontSize: 16, fontWeight: '600' },
     disabled: { opacity: 0.45 },
     busyRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginVertical: spacing.sm },
+    grow: { flex: 1 },
     message: { fontSize: 15, color: colors.textPrimary, marginVertical: spacing.sm, lineHeight: 21 },
     label: { fontSize: 14, fontWeight: '600', color: colors.textSecondary, marginTop: spacing.lg, marginBottom: spacing.xs },
     small: { fontSize: 13, color: colors.textSecondary, marginTop: spacing.xs, lineHeight: 18 },

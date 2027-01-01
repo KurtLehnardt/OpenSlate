@@ -3,16 +3,16 @@ import { createHash } from 'node:crypto'
 import { describe, expect, it, vi } from 'vitest'
 
 vi.mock('expo-secure-store', () => ({}))
-const { CONSENT_VERSION, createAiGuard } = await import('./guard')
+const { CONSENT_VERSION, DOCUMENT_CONSENT_VERSION, createAiGuard } = await import('./guard')
 const { consentText, examplePreviews } = await import('./consent')
 const { photoPrompt, promptFor } = await import('./payload')
-const { HOME, OWN, PHOTO, PLAN, RECIPE, SERVICES, fakeFetch, openGate } = await import('./testing/fakes')
+const { FLYER, HOME, OWN, PHOTO, PLAN, RECIPE, SERVICES, fakeFetch, openGate } = await import('./testing/fakes')
 import type { FakeService, Sent } from './testing/fakes'
-import { providerOf, type PlanPayload, type Receiver, type RecipePayload } from './types'
+import { providerOf, type ConsentKind, type PlanPayload, type Receiver, type RecipePayload } from './types'
 
-const linesOf = (to: Receiver) => consentText(to).sections.flatMap((s) => s.lines)
-const wordsOf = (to: Receiver) => {
-  const text = consentText(to)
+const linesOf = (to: Receiver, kind?: ConsentKind) => consentText(to, kind).sections.flatMap((s) => s.lines)
+const wordsOf = (to: Receiver, kind?: ConsentKind) => {
+  const text = consentText(to, kind)
   return [text.title, text.intro, ...text.sections.flatMap((s) => [s.heading, ...s.lines.map((l) => l.text), s.after ?? '']), ...text.notes].join('\n')
 }
 const live = () => new AbortController().signal
@@ -37,7 +37,7 @@ function leaves(value: unknown, path: string): string[] {
 }
 
 /** The questions about a photo. */
-const INSTRUCTIONS = (['photo', 'recipe_photo'] as const).flatMap((task) => [photoPrompt(task, 'anthropic'), photoPrompt(task, 'compatible')])
+const INSTRUCTIONS = (['photo', 'recipe_photo', 'document_photo'] as const).flatMap((task) => [photoPrompt(task, 'anthropic'), photoPrompt(task, 'compatible')])
 
 /** Every part of one request, under a name. A part nobody has thought of yet gets a name that no line covers. */
 function partsOf(task: string, { url, init }: Sent): string[] {
@@ -58,6 +58,7 @@ function partsOf(task: string, { url, init }: Sent): string[] {
       else {
         const found = /^<data>\n(.*)\n<\/data>\n<wish>\n(.*)\n<\/wish>$/.exec(b.text ?? '')
         if (found) parts.push(...leaves(JSON.parse(found[1]), task), `${task}.wish`)
+        else if (task === 'document' && /^<data>\n[^<>]*\n<\/data>$/.test(b.text ?? '')) parts.push('document.text')
         else parts.push(`${task}.${b.type}`)
       }
     }
@@ -144,6 +145,42 @@ describe.each(SERVICES)('the consent text for $name', (service) => {
   })
 })
 
+describe.each(SERVICES)('the consent text about documents for $name', (service) => {
+  const { to, model, key, answer, texts } = service
+  async function documents() {
+    const { fetchImpl, sent } = fakeFetch(answer({}))
+    const writer = createAiGuard({ fetchImpl, keys: { read: async () => key ?? 'a-key' }, readGate: async () => openGate(to) }).writer(to, model)
+    await writer.generateJson('document', FLYER, live())
+    await writer.readDocument!(PHOTO, live())
+    expect(sent).toHaveLength(2)
+    return sent
+  }
+
+  it('names every part of both requests, and nothing that is not sent', async () => {
+    const [text, photo] = await documents()
+    const parts = new Set([...partsOf('document', text), ...partsOf('document_photo', photo)])
+    expect([...parts, ...ADDED_BY_THE_SYSTEM].sort()).toEqual([...new Set(linesOf(to, 'documents').flatMap((l) => l.covers))].sort())
+  })
+
+  it('says that the whole document is sent with what is in it, and that each one is asked about', () => {
+    for (const words of ['the whole text', 'up to 20,000 characters', 'names, addresses, phone numbers', 'everything that can be seen in it', 'agree to it, every time', 'Of a PDF only the text is sent', 'withdraw this consent at any time']) {
+      expect(wordsOf(to, 'documents')).toContain(words)
+    }
+  })
+
+  it('says the same about every request as the text about recipes', () => {
+    expect(consentText(to, 'documents').sections.at(-1)).toEqual(consentText(to).sections.at(-1))
+  })
+
+  it('shows as preview exactly the text of real requests', async () => {
+    const [text, photo] = await documents()
+    const previews = examplePreviews(to, 'documents')
+    expect(previews).toHaveLength(2)
+    expect(texts(text.init.body!).join('\n\n')).toBe(previews[0].text)
+    expect(texts(photo.init.body!)).toEqual([previews[1].text])
+  })
+})
+
 it('a field that is sent and not named would be found', () => {
   const sent = { url: 'https://example.org/v1/messages', init: { headers: { 'X-Household': 'x' }, body: JSON.stringify({ metadata: 1, messages: [{ role: 'user', content: '<data>\n{"recipes":[{"notes":"x"}]}\n</data>\n<wish>\nx\n</wish>' }] }) } } as unknown as Sent
   expect(partsOf('plan', sent)).toEqual(['header.X-Household', 'body.metadata', 'plan.recipes.notes', 'plan.wish'])
@@ -190,4 +227,14 @@ it('a changed text has a new CONSENT_VERSION', () => {
   const hash = (to: Receiver) => createHash('sha256').update(JSON.stringify(consentText(to))).digest('hex').slice(0, 16)
   expect({ anthropic: hash('anthropic'), openai: hash('openai'), own: hash(OWN), home: hash(HOME) }).toEqual(SHOWN[CONSENT_VERSION])
   expect(Math.max(...Object.keys(SHOWN).map(Number))).toBe(CONSENT_VERSION)
+})
+
+/** The same for the text about documents, with DOCUMENT_CONSENT_VERSION. It is agreed to on its own. */
+const SHOWN_DOCUMENTS: Record<number, Record<string, string>> = {
+  1: { anthropic: 'd5bd9bdc984b9feb', openai: '10151c5b482b7cf4', own: '4f91cab62ef46f19', home: 'd9f9c15f0d7c5a2b' },
+}
+it('a changed text about documents has a new DOCUMENT_CONSENT_VERSION', () => {
+  const hash = (to: Receiver) => createHash('sha256').update(JSON.stringify(consentText(to, 'documents'))).digest('hex').slice(0, 16)
+  expect({ anthropic: hash('anthropic'), openai: hash('openai'), own: hash(OWN), home: hash(HOME) }).toEqual(SHOWN_DOCUMENTS[DOCUMENT_CONSENT_VERSION])
+  expect(Math.max(...Object.keys(SHOWN_DOCUMENTS).map(Number))).toBe(DOCUMENT_CONSENT_VERSION)
 })

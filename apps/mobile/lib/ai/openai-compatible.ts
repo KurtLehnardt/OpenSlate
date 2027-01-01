@@ -33,8 +33,8 @@ const OPENAI = { base: 'https://api.openai.com/v1', origin: 'https://api.openai.
  * The most tokens an answer may cost, thinking included. It is lower for an own address: free plans limit the tokens of
  * a minute (Groq: 8000 for several models), and a small model at home has little room.
  */
-export const OPENAI_MAX_TOKENS: Readonly<Record<Task | PhotoTask, number>> = { plan: 8000, recipe: 8000, photo: 4000, recipe_photo: 8000 }
-export const OWN_MAX_TOKENS: Readonly<Record<Task | PhotoTask, number>> = { plan: 4000, recipe: 4000, photo: 2000, recipe_photo: 4000 }
+export const OPENAI_MAX_TOKENS: Readonly<Record<Task | PhotoTask, number>> = { plan: 8000, recipe: 8000, document: 8000, photo: 4000, recipe_photo: 8000, document_photo: 8000 }
+export const OWN_MAX_TOKENS: Readonly<Record<Task | PhotoTask, number>> = { plan: 4000, recipe: 4000, document: 4000, photo: 2000, recipe_photo: 4000, document_photo: 4000 }
 
 /** What a call needs. The guard gives it for one request only. */
 export interface OpenAiAccess extends Connection {

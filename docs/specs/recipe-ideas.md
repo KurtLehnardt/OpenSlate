@@ -559,7 +559,7 @@ The check is a convenience filter, not an allergy guarantee, and the app's exist
 
 ### 8.4 Text that is not to be trusted
 
-Recipe titles from the web, pantry names and provider answers are data. Before they are put into a prompt, invisible characters are deleted, and control characters, web and e-mail addresses and angle brackets are removed and each is cut to 100 characters (the typed wish to 300). They are sent inside a marked block, which no text can close because it has no angle brackets. The prompt has no secrets in it, and the model has no tools, so the worst an instruction hidden in a recipe title can do is a bad choice among allowed recipes.
+Recipe titles from the web, pantry names and provider answers are data. Before they are put into a prompt, invisible characters are deleted, and control characters, web and e-mail addresses (with a dotted domain after the @) and angle brackets are removed and each is cut to 100 characters (the typed wish to 300). They are sent inside a marked block, which no text can close because it has no angle brackets. The prompt has no secrets in it, and the model has no tools, so the worst an instruction hidden in a recipe title can do is a bad choice among allowed recipes.
 
 ## 9. Privacy
 
@@ -587,6 +587,7 @@ The setup text says it in plain words: "A Claude subscription is not an API key.
 | Plan with a provider | See the payload below | the provider, directly from the device | once per provider and wording, and a parent for each request |
 | New recipe with a provider | The chosen ingredient names without those that the family leaves out, the foods to leave out, the diets, the typed wish. Not the tags to skip. If a food to leave out or a diet cannot be sent whole, no request is made | the same | the same, and a parent chose the provider in the settings |
 | Photo with a provider | That photo, made smaller, without its location and camera data | the same | **every time**, with the photo shown |
+| Document with a provider (#183, `docs/specs/event-import.md` 2.1) | The whole text, or one photo made smaller, without its location and camera data | the same | a consent of its own, and **every time**, with the text or the photo shown |
 
 **The payload of a plan** is a fixed list, built by `lib/ai/payload.ts`: for up to 60 allowed recipes the alias, title, main ingredient and tags; how many of its ingredients are on hand; the weekdays and meals to fill; the typed wish. A plan does **not** contain diets or allergies, because code has already removed what does not fit. They can say something about a person's health. For the same reason only tags from a fixed list are sent (kinds of meal and cuisines): "Kosher" on every allowed recipe would give the diet away, and a tag somebody typed can be a name. What a person typed into a recipe title or into the wish is sent, so "Grandma Rosa's soup" goes out with its name.
 
@@ -654,6 +655,8 @@ App Review Guideline 5.1.2(i) says: "You must clearly disclose where personal da
 
 **Version 2** (PR 15, part B). The first text named only the fridge photo. This one also names the photos of a recipe and says how a photo is changed before it is sent. So every parent who agreed to version 1 is asked again, one time for parts B and C. Until then nothing is sent, and the settings say that the text has changed. The text is agreed to once for each service, and each photo has a sheet of its own on top of it.
 
+**Documents** (#183). They have a text of their own, "Send documents to Anthropic?", with `DOCUMENT_CONSENT_VERSION`, because a flyer is another kind of content than a recipe. It says that the whole document is sent, with the names, addresses, phone numbers and notes about health in it. It is stored in the same entry as the other consent (`AiConsent.documents`), so nobody who agreed about recipes is asked about them again, and withdrawing, another provider and a restore remove both. The guard looks at the consent of the kind that a request belongs to.
+
 The text must say what `lib/ai/payload.ts` sends. When one of them changes, the other changes in the same PR and `CONSENT_VERSION` goes up. The text is in `lib/ai/consent.ts`, and `consent.test.ts` compares it with real requests to a fake fetch and fails when a part of one is not named. Both buttons have the same size. "Not now" keeps the offline plan and does not ask again until AI is tapped. The consent is stored with a version of the text, the provider and the time. A changed text or provider asks again. "Withdraw consent" is in the settings and also offers to delete the key. A restore and a join of another household remove the consent, because it was given for the data of the household that was there.
 
 ### 9.5 Documents and store answers that change
@@ -683,15 +686,17 @@ As in #84, with one more source:
 ```ts
 interface RecipeWriter {
   id: 'apple' | 'anthropic' | 'openai' | 'compatible'
-  // Tasks names the payload and the answer of each task, 'plan' and 'recipe'.
+  // Tasks names the payload and the answer of each task: 'plan', 'recipe' and 'document' (#183).
   generateJson<K extends Task>(task: K, input: Tasks[K]['input'], signal: AbortSignal): Promise<Result<Tasks[K]['answer']>>
   readPhoto?(photo: PreparedPhoto, signal: AbortSignal): Promise<Result<{ foods: string[]; maybe: string[] }>>
   // One recipe, with all its pages in one request.
   readRecipe?(photos: PreparedPhoto[], signal: AbortSignal): Promise<Result<PhotoRecipe>>
+  // The events, chores and list items in one photo of a document (#183).
+  readDocument?(photo: PreparedPhoto, signal: AbortSignal): Promise<Result<DocumentItems>>
 }
 ```
 
-A writer for a provider comes only from the guard (`lib/ai/guard.ts`): `createAiGuard({ fetchImpl, keys, readGate, watchGate, onUsed }).writer(receiver, model)`, where `keys` is the key reader. The guard reads the key, the Labs switch and the consent again for each request and sends nothing when one is missing. Without a `readGate` it is always closed. The one file that may give it the platform's fetch is `components/ai/aiRuntime.ts`, which exports the app's one `aiGuard`. `lib/no-cloud-code.test.ts` checks this. While a request runs, the guard reads the switch and the consent again at each change of the settings and stops the request, as Cancel does, when they no longer allow it. The guard does not ask for the PIN: the screen does, with `hooks/useAiParent.ts`. Three hooks ask for a writer: `useAiPlan` for a plan, `useNewRecipe` for a recipe and `useSendPhotos` for photos. The last one is the only way for a photo: it makes the copies, asks, and sends, in this order, and a source test keeps it so (`lib/recipe-ideas/not-reachable.test.ts`).
+A writer for a provider comes only from the guard (`lib/ai/guard.ts`): `createAiGuard({ fetchImpl, keys, readGate, watchGate, onUsed }).writer(receiver, model)`, where `keys` is the key reader. The guard reads the key, the Labs switch and the consent again for each request and sends nothing when one is missing. Without a `readGate` it is always closed. The one file that may give it the platform's fetch is `components/ai/aiRuntime.ts`, which exports the app's one `aiGuard`. `lib/no-cloud-code.test.ts` checks this. While a request runs, the guard reads the switch and the consent again at each change of the settings and stops the request, as Cancel does, when they no longer allow it. The guard does not ask for the PIN: the screen does, with `hooks/useAiParent.ts`. Four hooks ask for a writer: `useAiPlan` for a plan, `useNewRecipe` for a recipe, `useSendDocument` for the text of a document and `useSendPhotos` for photos. The last one is the only way for a photo: it makes the copies, asks, and sends, in this order, and a source test keeps it so (`lib/recipe-ideas/not-reachable.test.ts`).
 
 One request at a time. No automatic second try, because it costs the family money. A request ends after 60 seconds or on Cancel, and both also cover the reading of the key and the settings. A second request while one is running is refused as `busy`, not queued. Errors are a closed list (`no_internet`, `timeout`, `key_refused`, `no_credit`, `busy`, `rejected`, `provider_problem`, `refused`, `invalid_answer`, `too_long`, `cancelled`, `too_large`, for an own address `form_refused`, `key_needed`, `home_not_reached` and `no_model_list`, for photos `no_images` and `too_many_images`, and, before anything is sent, `not_allowed`, `storage_not_ready`, `not_prepared`, `photo_not_sendable`), each with one plain sentence. A failure also says how many tokens it cost, because a refusal is billed. After a timeout or Cancel nobody knows, so the sentence says that the request may still be billed.
 

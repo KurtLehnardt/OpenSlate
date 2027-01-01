@@ -215,6 +215,7 @@ export const KV_KEYS = {
   /**
    * A parent's consent to send recipe data to an AI provider: JSON { provider, version, at }, where version is the
    * CONSENT_VERSION that was shown (lib/ai/guard.ts), and for an own address also its origin (scheme, host and port).
+   * `documents` { version, at } is the consent for documents, which is given on its own. The version is 0 without the other one.
    * Removed by Withdraw consent, by a change of the provider or of that origin, by a restore and by joining another household. Not in BACKUP_KV_KEYS.
    */
   aiConsent: 'ai.consent',
