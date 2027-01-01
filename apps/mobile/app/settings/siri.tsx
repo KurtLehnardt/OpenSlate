@@ -5,7 +5,7 @@ import { useContentStyle } from '../../components/layout/ScreenContainer'
 import { Text } from '../../components/ui/Text'
 import { ToggleRow } from '../../components/ui/ToggleRow'
 import { useOutLoud } from '../../hooks/useOutLoud'
-import { siriAvailable, SIRI_PHRASES } from '../../lib/settings/siri'
+import { OWN_SHORTCUT_STEPS, siriAvailable, SIRI_PHRASES, siriPhrasesUncertain } from '../../lib/settings/siri'
 import { MIN_TAP_TARGET, useAppTheme, type Palette } from '../../theme'
 
 /**
@@ -19,6 +19,7 @@ export default function SiriSettingsScreen() {
   const styles = useMemo(() => makeStyles(colors), [colors])
   const contentStyle = useContentStyle('form')
   const outLoud = useOutLoud()
+  const ownShortcut = siriPhrasesUncertain(Platform.Version)
 
   const openShortcuts = () => {
     Linking.openURL('shortcuts://').catch(() => Alert.alert('Could not open Shortcuts'))
@@ -31,6 +32,14 @@ export default function SiriSettingsScreen() {
           <Text style={styles.sectionTitle} accessibilityRole="header">
             Say to Siri
           </Text>
+          {ownShortcut ? (
+            <View style={[styles.card, styles.ownShortcut]}>
+              <Text style={styles.body}>Siri on this iOS may not know the phrases below. Make a shortcut of your own instead:</Text>
+              {OWN_SHORTCUT_STEPS.map((step, index) => (
+                <Text key={step} style={styles.body}>{`${index + 1}. ${step}`}</Text>
+              ))}
+            </View>
+          ) : null}
           <View style={styles.card}>
             {SIRI_PHRASES.map(({ title, phrases }) => (
               <View key={title} style={styles.group}>
@@ -55,7 +64,7 @@ export default function SiriSettingsScreen() {
           <TouchableOpacity style={styles.button} onPress={openShortcuts} accessibilityRole="button" accessibilityLabel="Open Shortcuts">
             <Text style={[styles.buttonText, { color: accent }]}>Open Shortcuts</Text>
           </TouchableOpacity>
-          <Text style={styles.note}>There you can give an action a shorter name of your own.</Text>
+          {ownShortcut ? null : <Text style={styles.note}>There you can give an action a shorter name of your own.</Text>}
 
           <Text style={[styles.sectionTitle, styles.nextSection]} accessibilityRole="header">
             HomePod
@@ -86,6 +95,7 @@ const makeStyles = (colors: Palette) =>
     nextSection: { marginTop: 24 },
     card: { backgroundColor: colors.surface, borderRadius: 12, padding: 16, gap: 12 },
     switchCard: { marginTop: 12, paddingVertical: 8 },
+    ownShortcut: { marginBottom: 12 },
     group: { gap: 4 },
     label: { fontSize: 16, fontWeight: '600', color: colors.textPrimary },
     phrase: { fontSize: 16, color: colors.textPrimary },

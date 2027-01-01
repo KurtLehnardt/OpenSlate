@@ -3,7 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createElement } from 'react'
 import type { HeldCommand } from '../../lib/commands/held'
-import { SIRI_PHRASES } from '../../lib/settings/siri'
+import { OWN_SHORTCUT_STEPS, SIRI_PHRASES } from '../../lib/settings/siri'
 import { mount } from '../testing/mount'
 
 const state = vi.hoisted(() => ({
@@ -106,6 +106,25 @@ describe('Settings > Siri', () => {
     const headers = Array.from(host.querySelectorAll('[role="header"]')).map((h) => h.textContent)
     expect(headers).toEqual(['Say to Siri', 'HomePod', 'Waiting from Siri'])
     expect(host.textContent).not.toMatch(/priva|stored|on this device|server/i)
+  })
+
+  it.each(['27.0', '27.3.1', '28.0'])('on iOS %s says that Siri may not know the phrases, and how to make a shortcut', (version) => {
+    state.version = version
+    const { host } = mount(createElement(SiriSettingsScreen))
+    expect(host.textContent).toContain('may not know the phrases below')
+    for (const [index, step] of OWN_SHORTCUT_STEPS.entries()) expect(host.textContent).toContain(`${index + 1}. ${step}`)
+    // The phrases stay, and the steps come before them.
+    const text = host.textContent ?? ''
+    expect(text.indexOf(OWN_SHORTCUT_STEPS[0])).toBeLessThan(text.indexOf(SIRI_PHRASES[0].phrases[0]))
+    expect(text).not.toContain('a shorter name of your own')
+    expect(buttons(host, 'Open Shortcuts')).toHaveLength(1)
+  })
+
+  it.each(['17.0', '18.6', '26.4'])('on iOS %s says nothing of that', (version) => {
+    state.version = version
+    const { host } = mount(createElement(SiriSettingsScreen))
+    expect(host.textContent).not.toMatch(/may not know|Pantry time/)
+    expect(host.textContent).toContain('There you can give an action a shorter name of your own.')
   })
 
   it('has the switch for a locked device, off by default and not to be touched before it was read', () => {
