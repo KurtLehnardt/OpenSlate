@@ -20,6 +20,8 @@ const state = vi.hoisted(() => ({
   log: [] as string[],
   deleted: [] as unknown[],
   back: 0,
+  behind: true,
+  replaced: [] as string[],
   device: false,
   mode: 'personal' as 'shared' | 'personal',
 }))
@@ -34,8 +36,10 @@ vi.mock('react-native-safe-area-context', async () => {
 })
 vi.mock('expo-router', () => ({
   useLocalSearchParams: () => ({ id: 'e1' }),
-  useRouter: () => ({ back: () => void state.back++, replace: () => undefined }),
+  useRouter: () => ({ back: () => void state.back++, replace: (to: string) => void state.replaced.push(to), canGoBack: () => state.behind }),
+  Stack: { Screen: () => null },
 }))
+vi.mock('@expo/vector-icons', () => ({ Ionicons: () => null }))
 vi.mock('expo-secure-store', () => ({ getItemAsync: async () => null, deleteItemAsync: async () => undefined }))
 vi.mock('../../lib/pin', () => ({ hasPinOrUnknown: async () => state.pinSet }))
 vi.mock('@tanstack/react-query', () => ({
@@ -75,8 +79,13 @@ vi.mock('../../hooks/mutations/useEventMutations', () => ({
 vi.mock('../../components/events/EventForm', async () => {
   const { createElement: h } = await import('react')
   return {
-    default: ({ onDelete }: { onDelete: (mode?: string) => void }) =>
-      h('div', { role: 'button', 'aria-label': 'Confirm delete in sheet', onClick: () => onDelete(undefined) }),
+    default: ({ onDelete, onSave }: { onDelete: (mode?: string) => void; onSave: (values: Record<string, unknown>) => void }) =>
+      h(
+        'div',
+        null,
+        h('div', { role: 'button', 'aria-label': 'Confirm delete in sheet', onClick: () => onDelete(undefined) }),
+        h('div', { role: 'button', 'aria-label': 'Save in sheet', onClick: () => onSave({ title: 'Dentist' }) })
+      ),
   }
 })
 vi.mock('../../components/layout/ScreenContainer', async () => {
@@ -90,6 +99,7 @@ vi.mock('../../hooks/usePresented', () => ({ usePresented: (v: boolean) => v }))
 vi.mock('../../theme', () => ({
   useAppTheme: () => ({ colors: new Proxy({}, { get: (_t, k) => String(k) }), accent: 'accent' }),
   readableOnLoose: (c: string) => c,
+  MIN_TAP_TARGET: 44,
 }))
 vi.mock('../../lib/event-colors', () => ({ resolveEventColor: () => '#123' }))
 vi.mock('../../lib/external-calendar/device/detail', () => ({
@@ -99,7 +109,7 @@ vi.mock('../../lib/external-calendar/device/detail', () => ({
 }))
 vi.mock('../../lib/external-calendar/device/actions', () => ({
   removeDeviceEvent: async () => void state.log.push('device-delete'),
-  saveDeviceEdit: async () => undefined,
+  saveDeviceEdit: async () => void state.log.push('device-save'),
 }))
 vi.mock('../../lib/external-calendar/device/event-ref', () => ({ isDeviceEventRef: () => state.device }))
 vi.mock('../../hooks/useDeviceMode', () => ({ useDeviceMode: () => ({ mode: state.mode, shared: state.mode === 'shared' }) }))
@@ -124,7 +134,7 @@ async function deleteFromSheet() {
 
 let unregister: () => void = () => undefined
 beforeEach(() => {
-  Object.assign(state, { pinSet: true, pinAnswer: true, log: [], deleted: [], back: 0, device: false, mode: 'personal' })
+  Object.assign(state, { pinSet: true, pinAnswer: true, log: [], deleted: [], back: 0, behind: true, replaced: [], device: false, mode: 'personal' })
   adminUnlock.close()
   unregister = registerPinPrompter(async (title) => {
     state.log.push(`pin:${title}`)
@@ -190,6 +200,31 @@ describe("an event of the device's own calendars (EventKit)", () => {
     expect(state.log).toEqual([])
     await wait(800)
     expect(state.log).toEqual(['pin:Delete event', 'device-delete'])
+    m.unmount()
+  })
+})
+
+// A link that started the app (a widget, issue #253) leaves nothing to go back to: the calendar takes its place.
+describe('an event of the device opened by a link that started the app', () => {
+  beforeEach(() => {
+    state.device = true
+    state.behind = false
+  })
+
+  it('deleted: on to the calendar', async () => {
+    const m = await deleteFromSheet()
+    expect(state.log).toEqual(['device-delete'])
+    expect([state.replaced, state.back]).toEqual([['/(tabs)/calendar'], 0])
+    m.unmount()
+  })
+
+  it('saved: on to the calendar', async () => {
+    const m = mount(createElement(EventDetailScreen))
+    await act(async () => byLabel(m.host, 'Edit event')!.click())
+    await act(async () => byLabel(m.host, 'Save in sheet')!.click())
+    await wait(0)
+    expect(state.log).toEqual(['device-save'])
+    expect([state.replaced, state.back]).toEqual([['/(tabs)/calendar'], 0])
     m.unmount()
   })
 })
