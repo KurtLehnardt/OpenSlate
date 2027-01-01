@@ -197,7 +197,7 @@ describe('both extensions in one build', () => {
       expect(Object.fromEntries(Object.entries(out).filter(([file]) => file.startsWith(`${name}/`)))).toEqual(Object.fromEntries(own))
     }
     // The group is in the app once, and both keys are.
-    expect(out[`${APP}/${APP}.entitlements`].match(/group\.com\.openslate\.app/g)).toHaveLength(1)
+    expect(out[`${APP}/${APP}.entitlements`].split('<string>group.com.openslate.app</string>')).toHaveLength(2)
     expect(keys(out[`${APP}/Info.plist`])).toEqual(expect.arrayContaining(['OpenSlateAppGroup', 'OpenSlateShareGroup']))
 
     await prebuild(plugins, root)
