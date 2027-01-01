@@ -29,5 +29,27 @@ at +164100 s
  small: -: - -> skylite:///calendar?day=2027-05-15
  medium: (-) +0
  large: (-) +0
-again: +164100 s
+at +183000 s
+ Sunday, May 16 [As of Thursday] [Some calendars could not be loaded]
+ small: -: - -> skylite:///calendar?day=2027-05-16
+ medium: (-) +0
+ large: (-) +0
+at +269400 s
+ Monday, May 17 [As of Thursday] [Some calendars could not be loaded]
+ small: -: - -> skylite:///calendar?day=2027-05-17
+ medium: (-) +0
+ large: (-) +0
+at +355800 s
+ Tuesday, May 18 [As of Thursday] [Some calendars could not be loaded]
+ small: -: - -> skylite:///calendar?day=2027-05-18
+ medium: (-) +0
+ large: (-) +0
+at +442200 s
+ Wednesday, May 19 [As of Thursday] [Some calendars could not be loaded]
+ small: -: - -> skylite:///calendar?day=2027-05-19
+ medium: (-) +0
+ large: (-) +0
+at +528600 s
+ (Open OpenSlate to update)
+again: +86400 s
 at the end of the file: Open OpenSlate to update

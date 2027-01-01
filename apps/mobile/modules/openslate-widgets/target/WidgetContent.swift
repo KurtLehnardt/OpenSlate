@@ -189,10 +189,13 @@ struct WidgetPlan: Equatable {
 
   static let mostEntries = 40
   static let ahead: Double = 48 * 60 * 60
-  /// Before the first unlock, and the shortest wait for the next part of a file.
+  /// Before the first unlock, and the shortest wait before iOS is asked to come again.
   static let retry: Double = 60 * 60
+  /// The longest.
+  static let longest: Double = 24 * 60 * 60
 
-  /// Every state of the next 48 hours, at most 40 entries, and the end of the file when it falls into them.
+  /// Every state of the next 48 hours, each midnight of the file and its end, at most 40 entries. The later midnights
+  /// are there because iOS may ask much later than it is told to: the widget must not go on showing yesterday as today.
   static func of(_ result: WidgetReader.Result, now: Double) -> WidgetPlan {
     let snapshot: WidgetReader.Snapshot
     switch result {
@@ -203,21 +206,33 @@ struct WidgetPlan: Equatable {
     guard now < snapshot.until else { return WidgetPlan(entries: [Entry(at: now, moment: .old)], again: nil) }
     // A clock that stands before the file was written shows its first state.
     let current = snapshot.states.lastIndex { $0.from <= now } ?? 0
+    let coming = (current + 1)..<snapshot.states.count
+    let beginsDay = { (i: Int) in snapshot.states[i].dayLink != snapshot.states[i - 1].dayLink }
+    // A file has seven days, so its midnights always fit; the other states share what is left beside now and the end.
+    var others = mostEntries - 2 - coming.filter { beginsDay($0) && snapshot.states[$0].from < snapshot.until }.count
     var entries = [Entry(at: now, moment: .day(WidgetDay(snapshot.states[current], of: snapshot)))]
-    let horizon = now + ahead
-    var cut = false
-    for state in snapshot.states.dropFirst(current + 1) where state.from < snapshot.until && state.from > entries[entries.count - 1].at {
-      if state.from > horizon || entries.count == mostEntries {
-        cut = true
+    /// Set where the first state is left out: from there on the timeline has only the midnights.
+    var thinned: Double?
+    for i in coming {
+      let state = snapshot.states[i], last = entries[entries.count - 1].at
+      guard state.from < snapshot.until, state.from > last else { continue }
+      if !beginsDay(i) {
+        if thinned != nil || state.from > now + ahead || others <= 0 {
+          thinned = thinned ?? last
+          continue
+        }
+        others -= 1
+      }
+      // Only a file with more midnights than any that the app writes comes here.
+      if entries.count == mostEntries - 1 {
+        thinned = thinned ?? last
         break
       }
       entries.append(Entry(at: state.from, moment: .day(WidgetDay(state, of: snapshot))))
     }
-    if !cut, snapshot.until <= horizon, entries.count < mostEntries {
-      entries.append(Entry(at: snapshot.until, moment: .old))
-      return WidgetPlan(entries: entries, again: nil)
-    }
-    return WidgetPlan(entries: entries, again: max(entries[entries.count - 1].at, now + retry))
+    entries.append(Entry(at: snapshot.until, moment: .old))
+    if thinned == nil, snapshot.until <= now + ahead { return WidgetPlan(entries: entries, again: nil) }
+    return WidgetPlan(entries: entries, again: max(min(thinned ?? snapshot.until, now + longest), now + retry))
   }
 }
 

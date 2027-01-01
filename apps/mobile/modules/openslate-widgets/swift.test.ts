@@ -114,9 +114,9 @@ func check(_ name: String, _ ok: Bool) { print("\\(ok ? "ok" : "FAIL") \\(name)"
 let line = WidgetReader.Event(title: "A", lead: "B", time: "C", color: nil, say: "D", link: "skylite:///event/1")
 
 /// States at these instants, each named by its number, and the end of the file.
-func snapshot(_ froms: [Double], until: Double) -> WidgetReader.Snapshot {
+func snapshot(_ froms: [Double], until: Double, dayLinks: [String]? = nil) -> WidgetReader.Snapshot {
   let states = froms.enumerated().map { i, from in
-    WidgetReader.State(from: from, day: "\\(i)", dayLink: "", note: nil, unread: nil, card: .init(kind: "next", label: "Next", event: 0, text: nil), allDay: [], running: [], later: [], more: 0, after: nil)
+    WidgetReader.State(from: from, day: "\\(i)", dayLink: dayLinks?[i] ?? "", note: nil, unread: nil, card: .init(kind: "next", label: "Next", event: 0, text: nil), allDay: [], running: [], later: [], more: 0, after: nil)
   }
   return .init(version: 1, builtAt: froms[0], until: until, events: [line], states: states)
 }
@@ -136,9 +136,9 @@ func timeline() {
   let start = 1_000_000.0, hour = 3600.0, week = start + 7 * 24 * hour
   let six = (0..<100).map { start + Double($0) * 360 }
   let many = WidgetPlan.of(.snapshot(snapshot(six, until: week)), now: start)
-  check("at most 40 entries, the first now", many.entries.count == 40 && many.entries[0].at == start && days(many) == (0..<40).map(String.init))
-  check("each entry at the instant of its state", many.entries.map(\\.at) == Array(six.prefix(40)))
-  check("asks again after the last one", many.again == six[39])
+  check("at most 40 entries, the first now", many.entries.count == 40 && many.entries[0].at == start && days(many) == (0..<39).map(String.init) + ["old"])
+  check("each entry at the instant of its state", many.entries.map(\\.at) == Array(six.prefix(39)) + [week])
+  check("asks again after the last one before a gap", many.again == six[38])
 
   let middle = WidgetPlan.of(.snapshot(snapshot(six, until: week)), now: six[50] + 1)
   check("the state of now, then those to come", middle.entries[0].at == six[50] + 1 && days(middle).prefix(2) == ["50", "51"])
@@ -147,21 +147,33 @@ func timeline() {
 
   let spread = [start, start + 24 * hour, start + 48 * hour, start + 49 * hour, start + 72 * hour]
   let two = WidgetPlan.of(.snapshot(snapshot(spread, until: week)), now: start)
-  check("the next 48 hours", days(two) == ["0", "1", "2"] && two.again == spread[2])
+  check("the next 48 hours, and the end", days(two) == ["0", "1", "2", "old"] && two.again == spread[1])
 
   let ends = WidgetPlan.of(.snapshot(snapshot([start, start + hour], until: start + 2 * hour)), now: start)
   check("the end of the file is an entry, and then nothing is asked", days(ends) == ["0", "1", "old"] && ends.entries.last?.at == start + 2 * hour && ends.again == nil)
   let full = WidgetPlan.of(.snapshot(snapshot(six, until: six[39] + 100)), now: start)
-  check("no entry over the limit for the end", full.entries.count == 40 && full.again == six[39])
+  check("the end keeps its place among 40", full.entries.count == 40 && days(full).last == "old" && full.again == six[38])
+
+  // Midnights 10, 34, 58 and 82 hours from now: one entry each, however late iOS asks.
+  let nights = [start] + (0..<4).map { start + (10 + 24 * Double($0)) * hour }
+  let sparse = WidgetPlan.of(.snapshot(snapshot(nights, until: start + 90 * hour, dayLinks: ["a", "b", "c", "d", "e"])), now: start)
+  check("every midnight of the file is an entry, also after 48 hours", sparse.entries.map(\\.at) == nights + [start + 90 * hour] && days(sparse).last == "old")
+  check("iOS is asked within a day", sparse.again == start + 24 * hour)
+  // A busy first day does not push the midnights out.
+  let busy = six + [start + 20 * hour, start + 44 * hour, start + 68 * hour]
+  let thick = WidgetPlan.of(.snapshot(snapshot(busy, until: week, dayLinks: six.map { _ in "a" } + ["b", "c", "d"])), now: start)
+  check("a busy day leaves room for the midnights", thick.entries.count == 40 && thick.entries.map(\\.at) == Array(six.prefix(36)) + Array(busy.suffix(3)) + [week])
+  check("and asks again where its states stop", thick.again == six[35])
 
   let past = WidgetPlan.of(.snapshot(snapshot([start], until: start + hour)), now: start + hour)
   check("at its end the file says nothing any more", days(past) == ["old"] && past.again == nil)
   let early = WidgetPlan.of(.snapshot(snapshot([start, start + hour], until: week)), now: start - hour)
-  check("a clock before the file shows its first state", days(early) == ["0", "1"] && early.entries[0].at == start - hour)
-  let near = WidgetPlan.of(.snapshot(snapshot([start], until: week)), now: start)
+  check("a clock before the file shows its first state", days(early) == ["0", "1", "old"] && early.entries[0].at == start - hour)
+  let quick = (0..<100).map { start + Double($0) * 10 }
+  let near = WidgetPlan.of(.snapshot(snapshot(quick, until: week)), now: start)
   check("never asks again at once", near.again == start + hour)
   let disorder = WidgetPlan.of(.snapshot(snapshot([start, start + 2 * hour, start + hour], until: week)), now: start)
-  check("entries only go forward", disorder.entries.map(\\.at) == [start, start + 2 * hour])
+  check("entries only go forward", disorder.entries.map(\\.at) == [start, start + 2 * hour, week])
 
   let none = WidgetPlan.of(.nothing, now: start), locked = WidgetPlan.of(.unreadable, now: start)
   check("no file: asks to open the app, until it reloads", days(none) == ["nothing"] && none.again == nil)
@@ -297,7 +309,7 @@ describe.skipIf(!mac)(mac ? 'what the calendar widgets show, on this Mac' : 'wha
   it('has the entries, the next request and the links of section 4.2, whatever the file says', () => {
     const lines = run().trim().split('\n')
     expect(lines.filter((line) => !line.startsWith('ok '))).toEqual([])
-    expect(lines).toHaveLength(29)
+    expect(lines).toHaveLength(33)
   })
 
   // After a change that is meant to change them: UPDATE_FIXTURES=1 npx vitest run modules/openslate-widgets, then read the difference.

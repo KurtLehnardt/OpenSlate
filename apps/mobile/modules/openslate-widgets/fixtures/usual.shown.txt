@@ -76,5 +76,27 @@ at +116400 s
  small: Next: 9:00 PM | Night hike 🌙 | 9:00 PM to 1:00 AM -> skylite:///event/e5
  medium: Next: 9:00 PM | Night hike 🌙 | 9:00 PM to 1:00 AM +0
  large: Next: 9:00 PM | Night hike 🌙 | 9:00 PM to 1:00 AM +0
-again: +116400 s
+at +202800 s
+ Sunday, May 16 [As of Thursday]
+ small: Now: Now | Night hike 🌙 | until 1:00 AM -> skylite:///event/e5
+ medium: Now: Now | Night hike 🌙 | until 1:00 AM +0
+ large: Now: Now | Night hike 🌙 | until 1:00 AM +0
+at +289200 s
+ Monday, May 17 [As of Thursday]
+ small: (Nothing planned today) -: - -> skylite:///calendar?day=2027-05-17
+ medium: (Nothing planned today) +0
+ large: (Nothing planned today) +0
+at +375600 s
+ Tuesday, May 18 [As of Thursday]
+ small: (Nothing planned today) -: - -> skylite:///calendar?day=2027-05-18
+ medium: (Nothing planned today) +0
+ large: (Nothing planned today) +0
+at +462000 s
+ Wednesday, May 19 [As of Thursday]
+ small: (Nothing planned today) -: - -> skylite:///calendar?day=2027-05-19
+ medium: (Nothing planned today) +0
+ large: (Nothing planned today) +0
+at +548400 s
+ (Open OpenSlate to update)
+again: +86400 s
 at the end of the file: Open OpenSlate to update

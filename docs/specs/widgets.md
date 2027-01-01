@@ -79,7 +79,7 @@ App and extension are always installed together, so a different version can only
 
 | The widget finds | It shows | Asks again |
 |---|---|---|
-| A good file, now before `until` | The state for now | After the last entry of the timeline (section 4.2) |
+| A good file, now before `until` | The state for now | Within a day (section 4.2) |
 | A good file, now after `until` (the app was not opened for a week) | "Open OpenSlate to update" | Not by itself. The app reloads the widget when it is opened |
 | No file: new installation, erase, no household yet | "Open OpenSlate to fill this widget" | The same |
 | Another `version`, broken JSON, a file over the limit, without a state (as the one of the W1 test widget) or with an index into `events` that has no event | The same words as without a file | The same |
@@ -180,8 +180,8 @@ If only the time of writing differs (`builtAt`, the `from` of the first state an
 ### 4.2 The timeline and Apple's budget
 
 - Apple gives a widget that is looked at often about 40 to 70 refreshes a day. Reloads while the app is in the foreground do not count, nor do those after an action in the widget. Entries should be at least about five minutes apart, and a timeline should cover as much of the future as possible [1].
-- The timeline holds every state of the next 48 hours, at most 40 entries. After the last one WidgetKit asks again and gets the next part of the same file. That is one or two refreshes a day of our own, plus one for each write of Siri.
-- When the file ends within those 48 hours, its end is an entry of its own ("Open OpenSlate to update"), and the widget does not ask again. Otherwise it asks after the last entry, and never sooner than in an hour.
+- The timeline holds every state of the next 48 hours, the first state of each later day of the file (its midnight) and its end ("Open OpenSlate to update"), at most 40 entries. iOS may ask much later than it was told to, and the widget must not go on showing yesterday as today. A day with many events gets fewer entries of its own before it pushes a midnight out.
+- The widget asks again after a day, or earlier where its states stop (a day with more than fit), and never sooner than in an hour. When the file ends within the 48 hours and every state is in the timeline, it does not ask again. That is about one refresh a day of our own, plus one for each write of Siri.
 - States that are closer together than five minutes become one: the last of them, at the time of the first. A group reaches five minutes from its first state, so a long row of short events does not become one. Nothing is joined to the first state of the file: it says what is true when the file is written. Later, an event of less than five minutes may never show as "Now". The builder does this in TypeScript. Midnight is never moved, so a change just before it stays a state of its own.
 - So midnight is right, and the start and end of an event are right to within five minutes, even if the app is not opened for days. iOS may show an entry a little late. How late is to be measured.
 

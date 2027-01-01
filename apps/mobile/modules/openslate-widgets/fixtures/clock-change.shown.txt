@@ -59,5 +59,27 @@ at +97200 s
  small: (Nothing planned today) -: - -> skylite:///calendar?day=2027-11-08
  medium: (Nothing planned today) +0
  large: (Nothing planned today) +0
-again: +97200 s
+at +183600 s
+ Tuesday, November 9 [As of Saturday]
+ small: (Nothing planned today) -: - -> skylite:///calendar?day=2027-11-09
+ medium: (Nothing planned today) +0
+ large: (Nothing planned today) +0
+at +270000 s
+ Wednesday, November 10 [As of Saturday]
+ small: (Nothing planned today) -: - -> skylite:///calendar?day=2027-11-10
+ medium: (Nothing planned today) +0
+ large: (Nothing planned today) +0
+at +356400 s
+ Thursday, November 11 [As of Saturday]
+ small: (Nothing planned today) -: - -> skylite:///calendar?day=2027-11-11
+ medium: (Nothing planned today) +0
+ large: (Nothing planned today) +0
+at +442800 s
+ Friday, November 12 [As of Saturday]
+ small: (Nothing planned today) -: - -> skylite:///calendar?day=2027-11-12
+ medium: (Nothing planned today) +0
+ large: (Nothing planned today) +0
+at +529200 s
+ (Open OpenSlate to update)
+again: +86400 s
 at the end of the file: Open OpenSlate to update
