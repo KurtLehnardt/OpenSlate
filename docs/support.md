@@ -43,7 +43,7 @@ The maintainer reads every issue and replies there.
   2. Tap "Add Action", search for "OpenSlate" and choose "Add to Groceries".
      Leave "Items" empty and tap "Done".
   3. Say "Run Pantry time", without "OpenSlate".
-- **What does a HomePod need for Siri?** It uses your iPhone or iPad, which
+- **What does a HomePod need for Siri?** It uses your iPad or iPhone, which
   needs OpenSlate and the same Wi-Fi. Set My Location to it: Settings > your
   name > Find My > My Location. In the Home app, turn on Recognize My Voice and
   Personal Content (or Personal Requests).

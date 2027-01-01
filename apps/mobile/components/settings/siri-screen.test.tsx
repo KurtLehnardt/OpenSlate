@@ -129,7 +129,7 @@ describe('Settings > Siri', () => {
   it.each(['17.5', '27.3.1'])('names what a HomePod needs (iOS %s)', (version) => {
     state.version = version
     const { host } = mount(createElement(SiriSettingsScreen))
-    for (const text of ['your iPhone or iPad', 'needs OpenSlate and the same Wi-Fi', 'Settings > your name > Find My > My Location', 'Recognize My Voice and Personal Content', 'Personal Requests']) {
+    for (const text of ['your iPad or iPhone','needs OpenSlate and the same Wi-Fi', 'Settings > your name > Find My > My Location', 'Recognize My Voice and Personal Content', 'Personal Requests']) {
       expect(host.textContent).toContain(text)
     }
   })
