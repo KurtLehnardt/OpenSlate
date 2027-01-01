@@ -307,7 +307,7 @@ echo passed`
       chmodSync(join(root, 'bin/otool'), 0o755)
     }
     const framework = (name: string) => `/System/Library/Frameworks/${name}.framework/${name}`
-    const NEWER = ['FoundationModels', 'AppIntents', 'GeoToolbox','ActivityKit', 'RelevanceKit']
+    const NEWER = ['FoundationModels', 'AppIntents', 'GeoToolbox', '_GeoToolbox_AppIntents', 'ActivityKit', 'RelevanceKit']
     const run = () => check('check_hard_links OpenSlate.app/OpenSlate OpenSlate.app')
 
     it('pass when they are weak or missing', () => {

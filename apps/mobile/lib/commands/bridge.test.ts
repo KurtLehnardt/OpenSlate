@@ -208,7 +208,7 @@ describe('an intent that gives back what it added (the trial for Siri AI, sectio
     expect(tryStartBackupJob('backup')).toBe(true)
     expect([await done(4, add(4, 'eggs')), places()]).toEqual([false, ['4 waiting']])
     endBackupJob('backup')
-    failAt = 'INSERT INTO list_items'
+    failAt = 'COMMIT'
     expect(await done(5, add(5, 'tea'))).toBe(false)
     expect(await items()).toEqual(['Milk'])
   })

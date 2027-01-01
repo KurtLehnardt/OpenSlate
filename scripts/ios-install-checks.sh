@@ -144,15 +144,16 @@ hard_links() { otool -l "$1" | awk '$1 == "cmd" { hard = ($2 == "LC_LOAD_DYLIB")
 # The app starts from iOS 15.1 on. A hard link to a framework that came later
 # would stop it at launch on an older system, so these must be weak ones:
 # FoundationModels (modules/openslate-foundation-models), AppIntents and, with
-# OPENSLATE_SIRI_SCHEMAS=1, GeoToolbox (modules/openslate-commands), and
-# ActivityKit and RelevanceKit, which "import WidgetKit" brings along
-# (modules/openslate-widgets, in every build).
+# OPENSLATE_SIRI_SCHEMAS=1, GeoToolbox and its part for AppIntents, which comes
+# along by itself (modules/openslate-commands), and ActivityKit and RelevanceKit,
+# which "import WidgetKit" brings along (modules/openslate-widgets, in every
+# build).
 # $1: the app's binary, $2: the app.
 check_hard_links() {
   local binary="$1" app="$2" links item framework since
   links="$(hard_links "$binary")" || die "otool could not read $binary"
   [[ -n "$links" ]] || die "otool named no linked library of $binary, so the links to newer frameworks are not known."
-  for item in "FoundationModels 26" "AppIntents 16" "GeoToolbox 26" "ActivityKit 16.1" "RelevanceKit 26"; do
+  for item in "FoundationModels 26" "AppIntents 16" "GeoToolbox 26" "_GeoToolbox_AppIntents 26" "ActivityKit 16.1" "RelevanceKit 26"; do
     read -r framework since <<<"$item"
     if grep -q "/$framework\.framework/" <<<"$links"; then
       die "$app links $framework hard, which exists from iOS $since on, so an older system would stop the app at launch."
