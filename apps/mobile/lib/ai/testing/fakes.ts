@@ -69,7 +69,7 @@ export const FOODS_ANSWER = { foods: ['eggs'], maybe: ['cream'] }
 export const CARD_ANSWER = { title: 'Plum cake', description: '', ingredients: ['500 g plums', '[?] g sugar'], steps: ['Mix it.', 'Bake it.'] }
 
 /** A made-up flyer, and a recorded answer about it in the form of the schema. */
-export const FLYER: DocumentPayload = { text: 'Dear families,\nSpring Concert on Thursday, March 11 at 6:30 PM in the gym.\nPlease return the permission form by March 5.\nBring a water bottle.' }
+export const FLYER: DocumentPayload = { text: 'Dear families,\nSpring Concert on Thursday, March 11 at 18:30 in the gym.\nPlease return the permission form by March 5.\nBring a water bottle.' }
 export const item = (over: Record<string, unknown> = {}) => ({ type: 'event', title: 'Spring Concert', date: '', weekday: 'none', end_date: '', start_time: '', end_time: '', place: '', ...over })
 export const FLYER_ANSWER = {
   items: [

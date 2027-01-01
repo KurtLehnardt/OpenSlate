@@ -201,7 +201,7 @@ export function previewOf(heading: string, prompt: { system: string; user: strin
   return { heading, text: `${prompt.system}\n\n${prompt.user}` }
 }
 
-const EXAMPLE_DOCUMENT = 'Dear families,\nSpring Concert on Thursday, March 11 at 6:30 PM in the gym.\nPlease return the permission form by March 5.\nBring a water bottle.'
+const EXAMPLE_DOCUMENT = 'Dear families,\nSpring Concert on Thursday, March 11 at 18:30 in the gym.\nPlease return the permission form by March 5.\nBring a water bottle.'
 
 /** The text of a request about a document, as it is sent. Throws when the payload was not prepared. */
 export const documentPreview = (payload: DocumentPayload, to: Receiver): RequestPreview => previewOf('To find events, chores and list items', promptFor('document', payload, providerOf(to)))
