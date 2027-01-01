@@ -18,6 +18,8 @@ const {
   NOT_ADMIN_TITLE,
   ERASE_SECURE_FAILED,
   ERASE_CACHES_FAILED,
+  ERASE_SHARED_FAILED,
+  ERASE_SHARED_UNREACHABLE,
   ERASE_WIDGETS_FAILED,
   ERASE_WIDGETS_UNREACHABLE,
   RESTORE_PHOTOS_NOTE,
@@ -599,6 +601,25 @@ describe('eraseFlow temporary files', () => {
     expect(result?.cachesSwept).toBe(false)
     expect(ui.alert).toHaveBeenCalledWith('Some files remain', ERASE_CACHES_FAILED)
     expect(ERASE_CACHES_FAILED).toMatch(/removed the next time OpenSlate starts/)
+  })
+
+  it.each([
+    ['gone', null],
+    ['left', ERASE_SHARED_FAILED],
+    ['unreachable', ERASE_SHARED_UNREACHABLE],
+  ] as const)('what was shared to OpenSlate is %s: says so', async (sharedItems, message) => {
+    await seed()
+    const ui = makeUi({ confirm: [true, true] })
+    const deps = {
+      ...ui,
+      getDb: async () => db,
+      cancelNotifications: async () => undefined,
+      sweepCaches: () => undefined,
+      deleteWidgetFile: async () => 'gone' as const,
+      deleteSharedItems: () => sharedItems,
+    }
+    expect(await eraseFlow(deps, { stale: false })).toMatchObject({ sharedItems })
+    expect(ui.alert.mock.calls.map((call) => call[1])).toEqual(message ? [message] : [])
   })
 
   it.each([

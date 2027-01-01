@@ -43,6 +43,11 @@
 #                  YOUR APPLE DEVELOPER ACCOUNT (section 3.3): it adds the App
 #                  Group group.<BUNDLE_ID> and the App ID <BUNDLE_ID>.widgets,
 #                  and turns on App Groups for the App ID <BUNDLE_ID>.
+#   OPENSLATE_SHARE  (optional) Set to 1 to add OpenSlate to the share sheet of
+#                  other apps (docs/specs/share-extension.md). Default 0. It
+#                  works with and without the widgets. THE FIRST SIGNED BUILD
+#                  CHANGES YOUR APPLE DEVELOPER ACCOUNT (section 5.3): as above,
+#                  with the App ID <BUNDLE_ID>.share.
 #   OPENSLATE_BUILD_NUMBER  (optional) The build number (CFBundleVersion).
 #                  Default: the commit count, `git rev-list --count HEAD`. The
 #                  script also records the short commit (with "-dirty" when the
@@ -89,6 +94,7 @@ OPENSLATE_ICLOUD_SYNC="${OPENSLATE_ICLOUD_SYNC:-0}"
 OPENSLATE_ICLOUD_CONTAINER="${OPENSLATE_ICLOUD_CONTAINER:-}"
 OPENSLATE_TEST_INTENT="${OPENSLATE_TEST_INTENT:-0}"
 OPENSLATE_WIDGETS="${OPENSLATE_WIDGETS:-0}"
+OPENSLATE_SHARE="${OPENSLATE_SHARE:-0}"
 DEFAULT_BUNDLE_ID="com.openslate.app"
 DEFAULT_ICLOUD_CONTAINER="iCloud.com.openslate.app"
 MIN_POD_TARGET="15.1"
@@ -118,8 +124,10 @@ fi
   || die "OPENSLATE_TEST_INTENT must be 0 or 1, got '$OPENSLATE_TEST_INTENT'."
 [[ "$OPENSLATE_WIDGETS" == "0" || "$OPENSLATE_WIDGETS" == "1" ]] \
   || die "OPENSLATE_WIDGETS must be 0 or 1, got '$OPENSLATE_WIDGETS'."
+[[ "$OPENSLATE_SHARE" == "0" || "$OPENSLATE_SHARE" == "1" ]] \
+  || die "OPENSLATE_SHARE must be 0 or 1, got '$OPENSLATE_SHARE'."
 # Read by apps/mobile/app.config.ts during prebuild.
-export OPENSLATE_ICLOUD_SYNC OPENSLATE_TEST_INTENT OPENSLATE_WIDGETS
+export OPENSLATE_ICLOUD_SYNC OPENSLATE_TEST_INTENT OPENSLATE_WIDGETS OPENSLATE_SHARE
 if [[ -n "$OPENSLATE_ICLOUD_CONTAINER" ]]; then export OPENSLATE_ICLOUD_CONTAINER; else unset OPENSLATE_ICLOUD_CONTAINER; fi
 EXPECTED_ICLOUD_CONTAINER="${OPENSLATE_ICLOUD_CONTAINER:-$DEFAULT_ICLOUD_CONTAINER}"
 
@@ -199,8 +207,11 @@ step "build identity: number ${OPENSLATE_BUILD_NUMBER:-1 (not set)}, commit ${OP
 if [[ "$OPENSLATE_TEST_INTENT" == "1" ]]; then
   step "OPENSLATE_TEST_INTENT=1: THIS IS A TEST BUILD with the shortcut action \"OpenSlate start test\""
 fi
-if [[ "$OPENSLATE_WIDGETS" == "1" ]]; then
-  step "OPENSLATE_WIDGETS=1: signing may add group.$BUNDLE_ID and $BUNDLE_ID.widgets to your Apple developer account"
+new_ids=""
+if [[ "$OPENSLATE_WIDGETS" == "1" ]]; then new_ids="$new_ids, $BUNDLE_ID.widgets"; fi
+if [[ "$OPENSLATE_SHARE" == "1" ]]; then new_ids="$new_ids, $BUNDLE_ID.share"; fi
+if [[ -n "$new_ids" ]]; then
+  step "OPENSLATE_WIDGETS=$OPENSLATE_WIDGETS, OPENSLATE_SHARE=$OPENSLATE_SHARE: signing may add group.$BUNDLE_ID$new_ids to your Apple developer account"
 fi
 
 # ---------------------------------------------------------------------------
@@ -235,7 +246,7 @@ npx expo prebuild -p ios --no-install --clean >"$LOG_DIR/prebuild.log" 2>&1 \
 # Prebuild rewrites the ios/android scripts in package.json; undo that.
 git checkout -- package.json 2>/dev/null || true
 
-step "check the entitlements (OPENSLATE_ICLOUD_SYNC=$OPENSLATE_ICLOUD_SYNC, OPENSLATE_WIDGETS=$OPENSLATE_WIDGETS)"
+step "check the entitlements (OPENSLATE_ICLOUD_SYNC=$OPENSLATE_ICLOUD_SYNC, OPENSLATE_WIDGETS=$OPENSLATE_WIDGETS, OPENSLATE_SHARE=$OPENSLATE_SHARE)"
 check_generated_entitlements ios "group.$DEFAULT_BUNDLE_ID"
 
 # ---------------------------------------------------------------------------
@@ -306,7 +317,7 @@ step "check the signed app's entitlements"
 signed_entitlements="$LOG_DIR/signed.entitlements"
 read_signed_entitlements "$app" "$signed_entitlements" "$LOG_DIR/codesign.log"
 check_icloud_entitlements "$signed_entitlements" "the signed app"
-check_signed_widgets "$app" "$BUNDLE_ID" "$signed_entitlements" "$LOG_DIR"
+check_signed_extensions "$app" "$BUNDLE_ID" "$signed_entitlements" "$LOG_DIR"
 
 # ---------------------------------------------------------------------------
 # 7. Install over the top and launch. Never uninstall: that deletes your data.

@@ -6,15 +6,17 @@ import { LongTextField } from '../../components/ui/LongTextField'
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router'
 import { spacing, useAppTheme, type Palette } from '../../theme'
 import { useContentStyle } from '../../components/layout/ScreenContainer'
+import { useSharedItem } from '../../hooks/useSharedItem'
 import { clearPendingDraft, hasPendingDraft, setPendingDraft } from '../../lib/recipe-import/draft'
 import { receiveText } from '../../lib/recipe-import/batch'
+import { addressInText } from '../../lib/share/item'
 import { PinterestGuidance } from '../../components/recipes/PinterestGuidance'
 
 /**
  * Paste text import. The paste itself uses the system menu (touch and hold in
  * the editor that the box opens, then Paste): no clipboard module is installed.
  * Continue parses the text and opens the recipe form filled in; nothing is
- * saved here.
+ * saved here. Text that was shared from another app goes on by itself.
  */
 export default function ImportPasteScreen() {
   const { host } = useLocalSearchParams<{ host?: string }>()
@@ -50,12 +52,21 @@ export default function ImportPasteScreen() {
       return
     }
     continued.current = true
-    setPendingDraft(draft)
+    // The parser takes the address of a page for noise. In what was shared it says where the recipe is from.
+    const source = shared ? addressInText(text) : null
+    setPendingDraft(source === null ? draft : { ...draft, sourceUrl: source })
     // From the form, the form is open underneath and takes the draft at once.
     // If nobody took it (this screen was opened by a link), open the review.
     if (host === 'form' && !hasPendingDraft()) router.back()
     else router.replace('/recipe/new?import=1')
   }
+
+  const shared = useSharedItem('text', {
+    arrived: ({ text: given }) => setText(given),
+    settled: handleContinue,
+    unchanged: ({ text: given }) => text === given,
+    running: () => false,
+  })
 
   return (
     <View style={styles.container}>

@@ -91,11 +91,12 @@ A letter of permission from Kroger is a precaution and not a condition. Its
   `iCloud.com.openslate.app`. If the build stops with "This store build is not
   complete", it names the setting.
 
-  Home Screen widgets are not in the store build yet. If a build for your own device was
-  made with `OPENSLATE_WIDGETS=1` before, EAS turns the capability App Groups off again
-  for `com.openslate.app`, because this build does not ask for it. That is expected and
-  no data is lost. The next device build with widgets turns it on again and renews its
-  profile ([`docs/specs/widgets.md`](../../docs/specs/widgets.md), section 3.3).
+  Home Screen widgets and the share sheet are not in the store build yet. If a build for
+  your own device was made with `OPENSLATE_WIDGETS=1` or `OPENSLATE_SHARE=1` before, EAS
+  turns the capability App Groups off again for `com.openslate.app`, because this build
+  does not ask for it. That is expected and no data is lost. The next device build with
+  one of them turns it on again and renews its profile
+  ([`docs/specs/widgets.md`](../../docs/specs/widgets.md), section 3.3).
 - [ ] Install that build from TestFlight and try it on an iPhone and an iPad: first
   setup, an event, a chore and a reward, Speak in What can I make?, sharing on, Sign in
   with Kroger, a recipe link (it opens in Safari), Backup & Restore, and Erase all data

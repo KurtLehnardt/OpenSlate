@@ -12,6 +12,7 @@ import { useIcsAutoRefresh } from '../hooks/useIcsAutoRefresh'
 import { useWeatherAutoRefresh } from '../hooks/useWeather'
 import { useLocalInvalidation } from '../hooks/useLocalInvalidation'
 import { useNotificationScheduler } from '../hooks/useNotificationScheduler'
+import { useSharedItems } from '../hooks/useSharedItems'
 import { useWidgetSnapshot } from '../hooks/useWidgetSnapshot'
 import { usePinLifecycle } from '../hooks/usePinLifecycle'
 import { linkArrived } from '../hooks/useReturnHome'
@@ -131,6 +132,10 @@ function RootLayoutInner() {
   // Keep the file of the Home Screen widgets in step with the household. Only in a build made with OPENSLATE_WIDGETS=1;
   // in any other build this does nothing at all.
   useWidgetSnapshot()
+
+  // Open what was shared to OpenSlate from another app in its import screen. Only in a build made with OPENSLATE_SHARE=1;
+  // in any other build this does nothing at all, and the notice is always null.
+  const sharedItemsNotice = useSharedItems(ready)
 
   // Refetch "done today" data at household midnight (idle until ready).
   useHouseholdDayRollover()
@@ -284,6 +289,8 @@ function RootLayoutInner() {
           <Stack.Screen name="settings/ai" options={{ title: 'AI with your own key' }} />
           <Stack.Screen name="grocery/kroger-send" options={{ title: 'Send to Kroger' }} />
         </Stack>
+        {/* Something shared from another app waits for a good moment. */}
+        {sharedItemsNotice}
         {/* Glyphs follow the chosen theme (not the OS scheme: a light theme on a dark-mode device needs dark glyphs). */}
         <StatusBar style={isDark ? 'light' : 'dark'} />
         <MemberPickerSheet visible={needsMember && !pickerDismissed && !joinPrompt.open} onClose={() => setPickerDismissed(true)} />

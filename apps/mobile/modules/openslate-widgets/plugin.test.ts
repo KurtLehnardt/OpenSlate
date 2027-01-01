@@ -27,7 +27,6 @@ interface Config {
 }
 interface WidgetsPlugin {
   (config: Config, props?: { enabled?: boolean }): Config
-  addWidgetTarget(project: Project, projectName: string, bundleIdentifier: string): Project
   checkWidgetTarget(project: Project, projectName: string): void
 }
 const plugin = require('./app.plugin.js') as WidgetsPlugin

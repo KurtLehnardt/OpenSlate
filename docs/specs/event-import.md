@@ -33,7 +33,8 @@ Non-goals (later, and optional):
 
 - A network request in this mode. Reading with the user's AI key came later (#183, section 2.1).
 - The share extension (#185 other half: Mail, Files and Google Docs sharing into the app). The import screen
-  accepts text, so the share handler can open it later; that wiring needs the share extension from #152.
+  accepts text, so the share handler can open it later; that wiring needs the share extension from #152
+  ([share-extension.md](share-extension.md), section 2.2 on later kinds).
 - Reading handwriting, month grids with events drawn in cells, and tables where a column holds the dates and
   another column the titles. See section 5.
 - Recurring events ("every Tuesday"). A line that says a thing repeats is skipped, never turned into a single event.

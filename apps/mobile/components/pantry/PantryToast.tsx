@@ -8,6 +8,8 @@ export interface ToastMessage {
   text: string;
   /** When set the toast shows an Undo button. */
   undo?: () => void;
+  /** Another button than Undo. `label` is what VoiceOver says. */
+  action?: { text: string; label: string; onPress: () => void };
 }
 
 interface PantryToastProps {
@@ -27,6 +29,7 @@ export function PantryToast({ toast, onDismiss, bottomOffset = 0 }: PantryToastP
   const { colors } = useAppTheme();
   const insets = useSafeAreaInsets();
   if (!toast) return null;
+  const action = toast.undo ? { text: 'Undo', label: 'Undo', onPress: toast.undo } : toast.action;
   return (
     <View
       style={[
@@ -43,14 +46,14 @@ export function PantryToast({ toast, onDismiss, bottomOffset = 0 }: PantryToastP
       pointerEvents="box-none"
     >
       <Text style={[styles.text, { color: colors.textPrimary }]}>{toast.text}</Text>
-      {toast.undo ? (
+      {action ? (
         <TouchableOpacity
           style={styles.action}
-          onPress={toast.undo}
+          onPress={action.onPress}
           accessibilityRole="button"
-          accessibilityLabel="Undo"
+          accessibilityLabel={action.label}
         >
-          <Text style={[styles.actionText, styles.underline, { color: colors.textPrimary }]}>Undo</Text>
+          <Text style={[styles.actionText, styles.underline, { color: colors.textPrimary }]}>{action.text}</Text>
         </TouchableOpacity>
       ) : null}
       <TouchableOpacity

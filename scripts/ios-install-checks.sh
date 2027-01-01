@@ -6,12 +6,17 @@
 # files (on a Mac: it needs plutil).
 #
 # The caller defines die and fail_with_log, and sets OPENSLATE_ICLOUD_SYNC,
-# OPENSLATE_WIDGETS, EXPECTED_ICLOUD_CONTAINER, DEFAULT_BUNDLE_ID and
-# DERIVED_DATA (the build folder).
+# OPENSLATE_WIDGETS, OPENSLATE_SHARE, EXPECTED_ICLOUD_CONTAINER,
+# DEFAULT_BUNDLE_ID and DERIVED_DATA (the build folder).
 
-# As in apps/mobile/modules/openslate-widgets/app.plugin.js.
-WIDGET_TARGET="OpenSlateWidgets"
-APP_GROUP_INFO_KEY="OpenSlateAppGroup"
+# The extensions that a build can have, each with its flag, the end of its bundle
+# identifier and its key for the App Group, as in the app.plugin.js of
+# apps/mobile/modules/openslate-share and openslate-widgets. By name, which is the
+# order in which the shell lists them.
+EXTENSIONS=(
+  "OpenSlateShare OPENSLATE_SHARE share OpenSlateShareGroup"
+  "OpenSlateWidgets OPENSLATE_WIDGETS widgets OpenSlateAppGroup"
+)
 APP_GROUPS_ENTITLEMENT="com.apple.security.application-groups"
 
 # One entitlement of a plist file, compared exactly. $1: file, $2: where it came
@@ -46,54 +51,63 @@ check_icloud_entitlements() {
   fi
 }
 
-# The App Group of the app: exactly the one of its widgets, or none without the
-# widgets flag (docs/specs/widgets.md, section 3.2).
+# The App Group of the app: exactly the one that its extensions share with it, or
+# none without an extension (docs/specs/widgets.md, section 3.2).
 # $1: the plist file, $2: where it came from, $3: the group.
 check_app_group() {
   local file="$1" where="$2" group="$3"
-  if [[ "$OPENSLATE_WIDGETS" == "1" ]]; then
+  if [[ "$OPENSLATE_WIDGETS" == "1" || "$OPENSLATE_SHARE" == "1" ]]; then
     expect_entitlement "$file" "$where" "$APP_GROUPS_ENTITLEMENT" json "[\"$group\"]"
   elif plutil -extract "${APP_GROUPS_ENTITLEMENT//./\\.}" raw -o - "$file" >/dev/null 2>&1; then
-    die "$where claims an App Group, but OPENSLATE_WIDGETS is not 1."
+    die "$where claims an App Group, but neither OPENSLATE_WIDGETS nor OPENSLATE_SHARE is 1."
   fi
 }
 
-# What the widgets may claim: the App Group and Data Protection. Never iCloud or
-# push. $1: the plist file, $2: where it came from, $3: the group.
-check_widget_entitlements() {
-  local file="$1" where="$2" group="$3" xml
+# What an extension may claim: the App Group, and the widgets Data Protection.
+# Never iCloud or push. $1: the plist file, $2: where it came from, $3: the
+# group, $4: the extension.
+check_extension_entitlements() {
+  local file="$1" where="$2" group="$3" target="$4" xml
   [[ -s "$file" ]] || die "$where has no entitlements to check (empty output)."
   xml="$(plutil -convert xml1 -o - "$file" 2>/dev/null)" || die "$where is not a readable plist."
   expect_entitlement "$file" "$where" "$APP_GROUPS_ENTITLEMENT" json "[\"$group\"]"
-  # Hides the widgets while the device is locked (section 6.1).
-  expect_entitlement "$file" "$where" com.apple.developer.default-data-protection raw NSFileProtectionComplete
+  if [[ "$target" == "OpenSlateWidgets" ]]; then
+    # Hides the widgets while the device is locked (section 6.1).
+    expect_entitlement "$file" "$where" com.apple.developer.default-data-protection raw NSFileProtectionComplete
+  fi
   if grep -qE '<key>(com\.apple\.developer\.(icloud|ubiquity)|([A-Za-z.]*\.)?aps-environment<)' <<<"$xml"; then
-    die "$where claims iCloud or push, which the widgets never use."
+    die "$where claims iCloud or push, which an extension of OpenSlate never uses."
   fi
 }
 
 # Every entitlements file that prebuild wrote, each with the rules of its
 # target. $1: the ios folder, $2: the App Group.
 check_generated_entitlements() {
-  local ios="$1" group="$2" ent apps=0 widgets=0
+  local ios="$1" group="$2" ent apps=0 item target flag
   for ent in "$ios"/*/*.entitlements; do
     [[ -f "$ent" ]] || continue
-    if [[ "$ent" == "$ios/$WIDGET_TARGET/"* ]]; then
-      [[ "$OPENSLATE_WIDGETS" == "1" ]] || die "$ent exists, but OPENSLATE_WIDGETS is not 1."
-      check_widget_entitlements "$ent" "$ent" "$group"
-      widgets=$((widgets + 1))
-    else
-      check_icloud_entitlements "$ent" "$ent"
-      check_app_group "$ent" "$ent" "$group"
-      apps=$((apps + 1))
-    fi
+    for item in "${EXTENSIONS[@]}"; do
+      read -r target _ <<<"$item"
+      if [[ "$ent" == "$ios/$target/"* ]]; then continue 2; fi
+    done
+    check_icloud_entitlements "$ent" "$ent"
+    check_app_group "$ent" "$ent" "$group"
+    apps=$((apps + 1))
   done
   if [[ "$OPENSLATE_ICLOUD_SYNC" == "1" && "$apps" == "0" ]]; then
     die "prebuild generated no entitlements file, so the build would claim no iCloud entitlement."
   fi
-  if [[ "$OPENSLATE_WIDGETS" == "1" && ( "$apps" == "0" || "$widgets" != "1" ) ]]; then
-    die "prebuild generated no entitlements for the app or for its widgets, so they could not share a file."
-  fi
+  for item in "${EXTENSIONS[@]}"; do
+    read -r target flag _ <<<"$item"
+    ent="$ios/$target/$target.entitlements"
+    if [[ "${!flag}" != "1" ]]; then
+      [[ ! -e "$ios/$target" ]] || die "$ios/$target exists, but $flag is not 1."
+    elif [[ "$apps" == "0" || ! -f "$ent" ]]; then
+      die "prebuild generated no entitlements for the app or for $target, so they could not share a file."
+    else
+      check_extension_entitlements "$ent" "$ent" "$group" "$target"
+    fi
+  done
 }
 
 # Gives the generated project another bundle identifier, and with it the
@@ -106,15 +120,20 @@ set_bundle_identifier() {
   # Only the app target uses this identifier; pods use their own.
   perl -pi -e 's/PRODUCT_BUNDLE_IDENTIFIER = "?\Q'"$DEFAULT_BUNDLE_ID"'\E"?;/PRODUCT_BUNDLE_IDENTIFIER = "'"$id"'";/g' "$pbxproj"
   grep -q "PRODUCT_BUNDLE_IDENTIFIER = \"$id\"" "$pbxproj" || die "could not set the bundle identifier in $pbxproj"
-  [[ "$OPENSLATE_WIDGETS" == "1" ]] || return 0
 
-  perl -pi -e 's/PRODUCT_BUNDLE_IDENTIFIER = "?\Q'"$DEFAULT_BUNDLE_ID"'\E\.widgets"?;/PRODUCT_BUNDLE_IDENTIFIER = "'"$id"'.widgets";/g' "$pbxproj"
-  grep -q "PRODUCT_BUNDLE_IDENTIFIER = \"$id.widgets\"" "$pbxproj" || die "could not set the bundle identifier of the widgets in $pbxproj"
+  local item target flag suffix key
+  for item in "${EXTENSIONS[@]}"; do
+    read -r target flag suffix key <<<"$item"
+    [[ "${!flag}" == "1" ]] || continue
+    perl -pi -e 's/PRODUCT_BUNDLE_IDENTIFIER = "?\Q'"$DEFAULT_BUNDLE_ID.$suffix"'\E"?;/PRODUCT_BUNDLE_IDENTIFIER = "'"$id.$suffix"'";/g' "$pbxproj"
+    grep -q "PRODUCT_BUNDLE_IDENTIFIER = \"$id.$suffix\"" "$pbxproj" || die "could not set the bundle identifier of $target in $pbxproj"
+    for file in "$ios"/*/Info.plist "$ios/$target/$target-Info.plist"; do
+      plutil -replace "$key" -string "group.$id" "$file" || die "could not set $key in $file"
+    done
+  done
+  [[ "$OPENSLATE_WIDGETS" == "1" || "$OPENSLATE_SHARE" == "1" ]] || return 0
   for file in "$ios"/*/*.entitlements; do
     plutil -replace "${APP_GROUPS_ENTITLEMENT//./\\.}" -json "[\"group.$id\"]" "$file" || die "could not set the App Group in $file"
-  done
-  for file in "$ios"/*/Info.plist "$ios/$WIDGET_TARGET/$WIDGET_TARGET-Info.plist"; do
-    plutil -replace "$APP_GROUP_INFO_KEY" -string "group.$id" "$file" || die "could not set $APP_GROUP_INFO_KEY in $file"
   done
 }
 
@@ -149,33 +168,42 @@ read_signed_entitlements() {
     || fail_with_log "$3" "codesign could not read the entitlements of $1"
 }
 
-# The widgets in the signed app: exactly one extension with the flag and none
-# without it. $1: the app, $2: its bundle identifier, $3: the app's signed
-# entitlements, $4: the folder for logs.
-check_signed_widgets() {
-  local app="$1" id="$2" app_entitlements="$3" logs="$4" group="group.$2" found="" ext key value
+# The extensions in the signed app: exactly those whose flags are set.
+# $1: the app, $2: its bundle identifier, $3: the app's signed entitlements,
+# $4: the folder for logs.
+check_signed_extensions() {
+  local app="$1" id="$2" app_entitlements="$3" logs="$4" group="group.$2" found="" wanted=""
+  local item target flag suffix info_key ext key value
+  check_app_group "$app_entitlements" "the signed app" "$group"
+  for item in "${EXTENSIONS[@]}"; do
+    read -r target flag suffix info_key <<<"$item"
+    if [[ "${!flag}" == "1" ]]; then
+      wanted="$wanted${wanted:+ }$target.appex"
+      continue
+    fi
+    [[ ! -d "$app/PlugIns/$target.appex" ]] || die "$app contains $target.appex, but $flag is not 1. It may be left from an earlier build: delete the build folder $DERIVED_DATA and try again."
+    [[ -z "$(info_value "$app/Info.plist" "$info_key")" ]] || die "$app names an App Group ($info_key), but $flag is not 1."
+  done
   for ext in "$app"/PlugIns/*.appex; do
     if [[ -d "$ext" ]]; then found="$found${found:+ }$(basename "$ext")"; fi
   done
-  check_app_group "$app_entitlements" "the signed app" "$group"
-  if [[ "$OPENSLATE_WIDGETS" != "1" ]]; then
-    [[ -z "$found" ]] || die "$app contains $found, but OPENSLATE_WIDGETS is not 1. It may be left from an earlier build: delete the build folder $DERIVED_DATA and try again."
-    [[ -z "$(info_value "$app/Info.plist" "$APP_GROUP_INFO_KEY")" ]] || die "$app names an App Group ($APP_GROUP_INFO_KEY), but OPENSLATE_WIDGETS is not 1."
-    return 0
-  fi
+  [[ "$found" == "$wanted" ]] || die "$app/PlugIns has '$found'; expected exactly '$wanted'."
 
-  [[ "$found" == "$WIDGET_TARGET.appex" ]] || die "$app/PlugIns has '$found'; expected exactly $WIDGET_TARGET.appex."
-  ext="$app/PlugIns/$WIDGET_TARGET.appex"
-  value="$(info_value "$ext/Info.plist" CFBundleIdentifier)"
-  [[ "$value" == "$id.widgets" ]] || die "the widgets have the bundle identifier '$value'; expected $id.widgets."
-  for key in CFBundleShortVersionString CFBundleVersion; do
-    value="$(info_value "$app/Info.plist" "$key")"
-    [[ -n "$value" && "$(info_value "$ext/Info.plist" "$key")" == "$value" ]] \
-      || die "the app has $key '$value' and its widgets '$(info_value "$ext/Info.plist" "$key")'; they must be equal."
+  for item in "${EXTENSIONS[@]}"; do
+    read -r target flag suffix info_key <<<"$item"
+    [[ "${!flag}" == "1" ]] || continue
+    ext="$app/PlugIns/$target.appex"
+    value="$(info_value "$ext/Info.plist" CFBundleIdentifier)"
+    [[ "$value" == "$id.$suffix" ]] || die "$target has the bundle identifier '$value'; expected $id.$suffix."
+    for key in CFBundleShortVersionString CFBundleVersion; do
+      value="$(info_value "$app/Info.plist" "$key")"
+      [[ -n "$value" && "$(info_value "$ext/Info.plist" "$key")" == "$value" ]] \
+        || die "the app has $key '$value' and $target '$(info_value "$ext/Info.plist" "$key")'; they must be equal."
+    done
+    for value in "$app" "$ext"; do
+      [[ "$(info_value "$value/Info.plist" "$info_key")" == "$group" ]] || die "$value does not name $group in $info_key."
+    done
+    read_signed_entitlements "$ext" "$logs/signed-$suffix.entitlements" "$logs/codesign-$suffix.log"
+    check_extension_entitlements "$logs/signed-$suffix.entitlements" "the signed $target" "$group" "$target"
   done
-  for value in "$app" "$ext"; do
-    [[ "$(info_value "$value/Info.plist" "$APP_GROUP_INFO_KEY")" == "$group" ]] || die "$value does not name $group in $APP_GROUP_INFO_KEY."
-  done
-  read_signed_entitlements "$ext" "$logs/signed-widgets.entitlements" "$logs/codesign-widgets.log"
-  check_widget_entitlements "$logs/signed-widgets.entitlements" "the signed widget extension" "$group"
 }

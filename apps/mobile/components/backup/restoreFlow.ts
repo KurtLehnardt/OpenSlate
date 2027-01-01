@@ -17,6 +17,7 @@ import type { ImportResult } from '../../lib/db/backup'
 import { hasAdminAccessNow, requireAdminAccess } from '../../lib/pin-guard'
 import { hasPinOrUnknown } from '../../lib/pin'
 import { logError } from '../../lib/logger'
+import { eraseSharedItems } from '../../lib/share/inbox'
 import { eraseWidgetFile } from '../../lib/widgets/run'
 import { getIcsRefresher } from '../external-calendar/icsRuntime'
 import { waitingCommands } from '../commands/commandRuntime'
@@ -105,6 +106,7 @@ export function appEraseDeps(currentMember: GateDeps['currentMember']): EraseDep
     cancelNotifications: cancelScheduledNotifications,
     sweepCaches: eraseLocalFiles,
     deleteWidgetFile: eraseWidgetFile,
+    deleteSharedItems: eraseSharedItems,
     onError: onError('erase'),
   }
 }

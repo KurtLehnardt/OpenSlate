@@ -1503,10 +1503,19 @@ describe('the household sync allowance (iCloud, opt-in)', () => {
  * The Home Screen widgets (docs/specs/widgets.md, sections 1 and 8). The extension reads one file of the app and has no
  * other source: its Swift files import only Foundation, SwiftUI and WidgetKit, and neither they nor the part of the module
  * inside the app open a connection, name an address, use iCloud, the calendars or a database, or write a log.
+ *
+ * The same holds for the Share extension (docs/specs/share-extension.md), which writes what was shared into a folder for
+ * the app. It also must not try to open the app, for which iOS has no supported way.
  */
 const WIDGETS_DIR = 'modules/openslate-widgets'
-const WIDGET_IMPORTS: Record<string, string[]> = { target: ['Foundation', 'SwiftUI', 'WidgetKit'], ios: ['ExpoModulesCore', 'Foundation', 'WidgetKit'] }
-const WIDGET_RULES: [RegExp, string][] = [
+const SHARE_DIR = 'modules/openslate-share'
+const EXTENSION_IMPORTS: Record<string, string[]> = {
+  [`${WIDGETS_DIR}/target`]: ['Foundation', 'SwiftUI', 'WidgetKit'],
+  [`${WIDGETS_DIR}/ios`]: ['ExpoModulesCore', 'Foundation', 'WidgetKit'],
+  [`${SHARE_DIR}/target`]: ['CoreGraphics', 'Foundation', 'ImageIO', 'UIKit', 'UniformTypeIdentifiers'],
+  [`${SHARE_DIR}/ios`]: ['ExpoModulesCore', 'Foundation'],
+}
+const EXTENSION_RULES: [RegExp, string][] = [
   [/\bURL(?:Session|Request|Connection|Protocol|Download)\w*|\bNSURL(?:Session|Connection|Request)\w*|\bNW[A-Z]\w+|\bCFSocket\w*|\bCFStream\w*|\bInputStream\b|\bWebSocket\w*|\bWKWebView\b|\bAsyncImage\b|\bgethostbyname\b|\bgetaddrinfo\b/, 'opens a network connection'],
   [/\b(?:https?|wss?):\/\//i, 'has an address'],
   [/\bCK[A-Z]\w+|\bNSUbiquitous\w*|\bforUbiquityContainerIdentifier\b/, 'uses iCloud'],
@@ -1514,42 +1523,49 @@ const WIDGET_RULES: [RegExp, string][] = [
   [/\bsqlite\w*|\bNSPersistent\w*|\bModelContainer\b|\bUserDefaults\b/i, 'opens a database'],
   [/\b(?:print|NSLog|os_log|debugPrint|dump|fatalError|precondition|preconditionFailure|assert|assertionFailure)\s*\(|\bLogger\b|\bOSLog\b/, 'writes a log or ends the process with a text'],
 ]
+const OPENS_THE_APP: [RegExp, string] = [
+  /\bUIApplication\b|\bopenURL\b|\.open\s*\(|\bNSSelectorFromString\b|\bSelector\s*\(|\bNSClassFromString\b|\bperform\s*\(|\.next\b|\bvalue\(forKey/,
+  'tries to open an app',
+]
 
-/** Swift sources of the widgets module: `target` is the extension, `ios` the part inside the app. */
-function loadWidgetSwift(): Files {
+/** Swift sources of both modules: `target` is the extension, `ios` the part inside the app. */
+function loadExtensionSwift(): Files {
   const out: Files = {}
-  for (const dir of Object.keys(WIDGET_IMPORTS)) {
-    for (const name of readdirSync(join(ROOT, WIDGETS_DIR, dir), { recursive: true }).map(String)) {
-      if (name.endsWith('.swift')) out[`${WIDGETS_DIR}/${dir}/${name}`] = readFileSync(join(ROOT, WIDGETS_DIR, dir, name), 'utf8')
+  for (const dir of Object.keys(EXTENSION_IMPORTS)) {
+    for (const name of readdirSync(join(ROOT, dir), { recursive: true }).map(String)) {
+      if (name.endsWith('.swift')) out[`${dir}/${name}`] = readFileSync(join(ROOT, dir, name), 'utf8')
     }
   }
   return out
 }
 
-/** Every rule broken in the Swift files of the widgets. Empty means clean. */
-export function scanWidgetSwift(swift: Files): string[] {
+/** Every rule broken in the Swift files of the two extensions. Empty means clean. */
+export function scanExtensionSwift(swift: Files): string[] {
   const problems: string[] = []
   for (const [file, raw] of Object.entries(swift)) {
     const text = stripComments(raw)
-    const allowed = WIDGET_IMPORTS[file.slice(WIDGETS_DIR.length + 1).split('/')[0]] ?? []
+    const allowed = EXTENSION_IMPORTS[file.split('/').slice(0, 3).join('/')] ?? []
     for (const m of text.matchAll(/^\s*(?:@\w+(?:\([^)]*\))?\s+)*(?:(?:public|internal|private|fileprivate|package)\s+)?import\s+(?:(?:class|struct|enum|protocol|func|var|let|typealias)\s+)?(\w+)/gm)) {
       if (!allowed.includes(m[1])) problems.push(`${file} imports ${m[1]}; only ${allowed.join(', ')} are allowed`)
     }
-    for (const [rule, what] of WIDGET_RULES) if (rule.test(text)) problems.push(`${file} ${what}`)
+    const rules = file.startsWith(`${SHARE_DIR}/`) ? [...EXTENSION_RULES, OPENS_THE_APP] : EXTENSION_RULES
+    for (const [rule, what] of rules) if (rule.test(text)) problems.push(`${file} ${what}`)
   }
   return problems
 }
 
-describe('the widgets have one source, the file of the app', () => {
-  const swift = loadWidgetSwift()
+describe('the widgets have one source, the file of the app, and the Share extension has one target, its folder', () => {
+  const swift = loadExtensionSwift()
   const reader = `${WIDGETS_DIR}/target/WidgetReader.swift`
+  const sheet = `${SHARE_DIR}/target/ShareViewController.swift`
 
   it('finds the Swift files of the extension and of the module', () => {
     expect(Object.keys(swift)).toEqual(expect.arrayContaining([reader, `${WIDGETS_DIR}/target/CalendarWidgets.swift`, `${WIDGETS_DIR}/ios/WidgetFile.swift`]))
+    expect(Object.keys(swift)).toEqual(expect.arrayContaining([sheet, `${SHARE_DIR}/target/ShareInput.swift`, `${SHARE_DIR}/ios/SharedItems.swift`]))
   })
 
   it('passes on the clean tree', () => {
-    expect(scanWidgetSwift(swift)).toEqual([])
+    expect(scanExtensionSwift(swift)).toEqual([])
   })
 
   it.each([
@@ -1569,16 +1585,29 @@ describe('the widgets have one source, the file of the app', () => {
     ['print(snapshot)', 'log'],
     ['Logger().info("x")', 'log'],
     ['fatalError(title)', 'log'],
-  ])('flags %s in the extension', (line, problem) => {
-    const found = scanWidgetSwift({ ...swift, [reader]: `${swift[reader]}\n${line}\n` })
-    expect(found.join('\n')).toContain(reader)
-    expect(found.join('\n')).toContain(problem)
+  ])('flags %s in both extensions', (line, problem) => {
+    for (const file of [reader, sheet]) {
+      const found = scanExtensionSwift({ ...swift, [file]: `${swift[file]}\n${line}\n` })
+      expect(found.join('\n')).toContain(file)
+      expect(found.join('\n')).toContain(problem)
+    }
+  })
+
+  it.each([
+    'extensionContext?.open(url, completionHandler: nil)',
+    'UIApplication.shared.canOpenURL(url)',
+    'responder.perform(#selector(openURL(_:)), with: url)',
+    'responder = responder?.next',
+    'let s = NSSelectorFromString("x")',
+    'let app = x.value(forKey: "sharedApplication")',
+  ])('flags %s, a way to open the app that iOS does not support, in the Share extension', (line) => {
+    expect(scanExtensionSwift({ [sheet]: `${swift[sheet]}\n${line}\n` })).toEqual([`${sheet} tries to open an app`])
   })
 
   it('flags a new file and the part inside the app, and allows comments', () => {
-    expect(scanWidgetSwift({ [`${WIDGETS_DIR}/target/New.swift`]: 'import CloudKit' })).toHaveLength(1)
-    expect(scanWidgetSwift({ [`${WIDGETS_DIR}/ios/New.swift`]: 'NSLog("x")' })).toHaveLength(1)
-    expect(scanWidgetSwift({ [reader]: `// no URLSession, no https://example.com\n${swift[reader]}` })).toEqual([])
+    expect(scanExtensionSwift({ [`${WIDGETS_DIR}/target/New.swift`]: 'import CloudKit' })).toHaveLength(1)
+    expect(scanExtensionSwift({ [`${WIDGETS_DIR}/ios/New.swift`]: 'NSLog("x")' })).toHaveLength(1)
+    expect(scanExtensionSwift({ [reader]: `// no URLSession, no https://example.com\n${swift[reader]}` })).toEqual([])
   })
 })
 
@@ -1614,11 +1643,12 @@ function hermeticProject(): string {
   return dir
 }
 
-function introspect(cwd: string, flags: { OPENSLATE_ICLOUD_SYNC?: string; OPENSLATE_ICLOUD_CONTAINER?: string; OPENSLATE_WIDGETS?: string }): IntrospectedIos {
+function introspect(cwd: string, flags: { OPENSLATE_ICLOUD_SYNC?: string; OPENSLATE_ICLOUD_CONTAINER?: string; OPENSLATE_WIDGETS?: string; OPENSLATE_SHARE?: string }): IntrospectedIos {
   const env: Record<string, string | undefined> = { ...process.env, ...BASE_ENV }
   delete env.OPENSLATE_ICLOUD_SYNC
   delete env.OPENSLATE_ICLOUD_CONTAINER
   delete env.OPENSLATE_WIDGETS
+  delete env.OPENSLATE_SHARE
   const out = execFileSync(process.execPath, [nodeRequire.resolve('expo/bin/cli'), 'config', '--type', 'introspect', '--json'], {
     cwd,
     env: { ...env, ...flags } as NodeJS.ProcessEnv,
@@ -1708,6 +1738,17 @@ describe('rule 6: the final entitlements and Info.plist, after every plugin', ()
       expect(widgets.entitlements).toEqual({ ...plainIos.entitlements, [group]: ['group.com.openslate.app'] })
       expect(widgets.infoPlist).toEqual({ ...plainIos.infoPlist, OpenSlateAppGroup: 'group.com.openslate.app' })
     }
+  }, 60_000)
+
+  it('OPENSLATE_SHARE=1 adds the App Group and a key of its own to the app and nothing else, alone and with the widgets', () => {
+    const group = { 'com.apple.security.application-groups': ['group.com.openslate.app'] }
+    expect(off.infoPlist).not.toHaveProperty('OpenSlateShareGroup')
+    const share = introspect(project, { OPENSLATE_SHARE: '1' })
+    expect(share.entitlements).toEqual({ ...off.entitlements, ...group })
+    expect(share.infoPlist).toEqual({ ...off.infoPlist, OpenSlateShareGroup: 'group.com.openslate.app' })
+    const both = introspect(project, { OPENSLATE_SHARE: '1', OPENSLATE_WIDGETS: '1' })
+    expect(both.entitlements).toEqual(share.entitlements)
+    expect(both.infoPlist).toEqual({ ...share.infoPlist, OpenSlateAppGroup: 'group.com.openslate.app' })
   }, 60_000)
 
   it('either way: ios.usesIcloudStorage is unset and Info.plist has the scene manifest iOS 27 requires (#470)', () => {
