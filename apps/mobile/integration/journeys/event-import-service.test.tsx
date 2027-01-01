@@ -44,6 +44,18 @@ async function open(over: Over = {}): Promise<App> {
 }
 /** The texts that stand below each other in a long text. */
 const blocksOf = (app: App, id: string) => Array.from(app.screen.getByTestId(id).children, (b) => b.textContent ?? '')
+/** What "See exactly what is sent" shows on the open sheet. */
+async function preview(app: App) {
+  await app.press('See exactly what is sent')
+  return blocksOf(app, 'request-to-send').join('\n')
+}
+/** Every text of the one request that the provider got, in its order. */
+const received = () => {
+  expect(requests()).toHaveLength(1)
+  const { system, messages } = JSON.parse(String(requests()[0].body)) as { system?: string; messages: Array<{ content: string | Array<{ type: string; text?: string }> }> }
+  const texts = messages.flatMap(({ content }) => (typeof content === 'string' ? [content] : content.flatMap((b) => b.text ?? [])))
+  return [...(system === undefined ? [] : [system]), ...texts].join('\n\n')
+}
 /** Types the flyer, asks, and agrees on the sheet about this text. */
 async function askAbout(app: App, text = FLYER) {
   await typeLong(app, BOX, text)
@@ -110,6 +122,19 @@ describe('the text of a document', () => {
     expect(requests()).toHaveLength(1)
   })
 
+  it('is what "See exactly what is sent" shows, word for word', async () => {
+    const app = await open()
+    await typeLong(app, BOX, `${FLYER}\nGame 7pm@Lincoln HS\nMail office@school.example`)
+    await app.press(READ_TEXT)
+    await settle(app)
+    const shown = await preview(app)
+    expect(shown).toContain('Game 7pm@Lincoln HS\nMail\n</data>')
+    expect(requests()).toEqual([])
+    await app.press('Send text')
+    await pinIfAsked(app)
+    expect(shown).toBe(received())
+  })
+
   it('that is long is drawn in blocks, which together are what is sent', async () => {
     const app = await open()
     const long = Array.from({ length: 700 }, (_, i) => `Item ${i} of the newsletter${i % 9 === 0 ? '\n' : ''}`).join('\n')
@@ -117,12 +142,14 @@ describe('the text of a document', () => {
     await app.press(READ_TEXT)
     await settle(app)
     const shown = blocksOf(app, 'document-to-send')
+    const whole = await preview(app)
     expect(shown.length).toBeGreaterThan(20)
     expect(Math.max(...shown.map((b) => b.length))).toBeLessThanOrEqual(600)
     await app.press('Send text')
     await pinIfAsked(app)
     const { messages } = JSON.parse(String(requests()[0].body)) as { messages: Array<{ content: string }> }
     expect(`<data>\n${shown.join('\n')}\n</data>`).toBe(messages[0].content)
+    expect(whole).toBe(received())
   })
 
   it('is asked about every time, without the consent text again', async () => {
@@ -284,9 +311,13 @@ describe('a photo of a document', () => {
     await settle(app)
     expect(app.screen.text()).toContain('Send this photo to Anthropic?')
     expect(app.screen.text()).toContain('check it for names and other papers')
+    const shown = await preview(app)
     expect(requests()).toEqual([])
     await app.press('Send photo')
     await pinIfAsked(app)
+    // The preview also names the picture, which is not a text.
+    expect(received().length).toBeGreaterThan(500)
+    expect(shown).toContain(received())
     const { messages } = JSON.parse(String(requests()[0].body)) as { messages: Array<{ content: Array<{ type: string }> }> }
     expect(messages[0].content.map((b) => b.type)).toEqual(['image', 'text'])
     await reply(app, answerOf({ items: ITEMS }))
