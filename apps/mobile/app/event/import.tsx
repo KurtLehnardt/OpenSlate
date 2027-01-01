@@ -151,9 +151,10 @@ export default function ImportEventsScreen() {
   const tz = timezone ?? null
   const pdfOk = pdfReadingAvailable()
   const todayKey = householdTodayKey(tz)
-  const { data: lists = [] } = useListsQuery()
-  // The same list as for the meal plan, unless another one is chosen here. Null: a shopping list is made.
-  const targetListId = listId ?? resolveTargetListId(resolveMealPlanSettings(household?.settings).listId, lists)
+  const { data: knownLists } = useListsQuery()
+  const lists = knownLists ?? []
+  // The same list as for the meal plan, unless another one is chosen here and still there. Null: a shopping list is made.
+  const targetListId = lists.find((l) => l.id === listId)?.id ?? resolveTargetListId(resolveMealPlanSettings(household?.settings).listId, lists)
 
   // ---- Reading a source ----
 
@@ -405,6 +406,12 @@ export default function ImportEventsScreen() {
     running.current = true
     setBusy(true)
     try {
+      // The list on the screen can be gone, deleted on another device. Nothing goes to another one that nobody chose.
+      if (targetListId !== null && chosenExtras.some((e) => e.kind === 'list_item') && !(await (await getRepos()).lists.get(targetListId))) {
+        await queryClient.invalidateQueries({ queryKey: ['lists', householdId] })
+        if (mounted.current) Alert.alert('This list is no longer there', 'Nothing was added. Check which list is chosen now, then tap Add again.')
+        return
+      }
       const result = await addBatch(items, { calendarId: chosenCalendar, localTarget: LOCAL_TARGET, memberIds: deviceTarget ? [] : memberIds, defaultReminderMinutes: defaultReminder }, deps)
       // In a transaction of their own: a device calendar cannot be part of one.
       let refs: ExtraRef[] = []
@@ -430,7 +437,7 @@ export default function ImportEventsScreen() {
       running.current = false
       if (mounted.current) setBusy(false)
     }
-  }, [household?.id, items, selectedCount, chosenExtras, targetListId, chosenCalendar, deviceTarget, memberIds, defaultReminder, deps, refreshCalendar])
+  }, [household?.id, items, selectedCount, chosenExtras, targetListId, chosenCalendar, deviceTarget, memberIds, defaultReminder, deps, refreshCalendar, queryClient])
 
   const undo = useCallback(async () => {
     if (running.current || created.length + createdExtras.length === 0) return
@@ -617,7 +624,9 @@ export default function ImportEventsScreen() {
   }
 
   // Add waits for the Settings reminder, so the events are not saved before their default reminder is known.
-  const canAdd = canAddNow({ selected: selectedCount, busy, checking, reminderPending })
+  // Before the lists are read nobody can see where the list items go.
+  const listKnown = knownLists !== undefined || !chosenExtras.some((e) => e.kind === 'list_item')
+  const canAdd = canAddNow({ selected: selectedCount, busy, checking, reminderPending }) && listKnown
   const tasks = extras.filter((e) => e.kind === 'task')
   const listItems = extras.filter((e) => e.kind === 'list_item')
   const foundCount = items.length + extras.length
@@ -675,7 +684,7 @@ export default function ImportEventsScreen() {
       {listItems.length > 0 ? (
         <>
           <Text style={styles.label}>Add the list items to</Text>
-          {targetListId === null ? <Text style={styles.small}>{`A new list called ${GROCERIES_LIST_NAME}`}</Text> : null}
+          {knownLists && targetListId === null ? <Text style={styles.small}>{`A new list called ${GROCERIES_LIST_NAME}`}</Text> : null}
           <View style={styles.chips}>
             {lists.map((l) => {
               const on = l.id === targetListId

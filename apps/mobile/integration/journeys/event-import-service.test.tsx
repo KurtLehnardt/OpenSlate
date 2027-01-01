@@ -3,6 +3,7 @@
  * suggestions are saved only when somebody ticks them. The service is a fake route, the answers are recorded ones, and the
  * key is not one.
  */
+import { DatabaseSync } from 'node:sqlite'
 import { act } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AI_ERRORS } from '../../lib/ai/errors'
@@ -210,6 +211,67 @@ describe('the text of a document', () => {
     await reply(app, answerOf({ items: ITEMS }))
     expect(app.screen.text()).not.toContain('found')
     expect(has(app, READ_TEXT)).toBe(true)
+  })
+})
+
+describe('the list for the list items', () => {
+  /** The review of the flyer with everything ticked, in a household with two lists. */
+  async function withLists() {
+    const app = await open()
+    await askAbout(app)
+    for (const [id, name] of [['shop', 'Shopping'], ['camp', 'Camp']]) write(app, `INSERT INTO lists (id, household_id, name, list_type) SELECT '${id}', id, '${name}', 'shopping' FROM households`)
+    await heard(app)
+    await reply(app, answerOf({ items: ITEMS }))
+    await app.press('Tick all')
+    await app.press('List Camp')
+    return app
+  }
+  /** The screens hear of it, as after a sync. */
+  const heard = async (app: App) => {
+    const { emit } = await import('../../lib/db/bus')
+    await act(async () => emit('lists'))
+    await settle(app)
+  }
+  /** Something the screen has not heard of, such as a change from another device. */
+  const write = (app: App, sql: string) => {
+    const other = new DatabaseSync(app.natives.dbPath)
+    other.exec(sql)
+    other.close()
+  }
+  const chosen = (app: App) => ['Shopping', 'Camp'].filter((name) => app.screen.queryByLabel(`List ${name}`)?.getAttribute('aria-selected') === 'true')
+  const onLists = (app: App) => app.db.all('SELECT list_id, text FROM list_items')
+
+  it('is the chosen one', async () => {
+    const app = await withLists()
+    await app.press('Add 3 items')
+    await settle(app)
+    expect(onLists(app)).toEqual([{ list_id: 'camp', text: 'Water bottle' }])
+  })
+
+  it('that was deleted before the tap: nothing is added, and the screen shows the one that is left', async () => {
+    const app = await withLists()
+    write(app, "DELETE FROM lists WHERE id = 'camp'")
+    await app.press('Add 3 items')
+    await settle(app)
+    expect([app.db.all('SELECT id FROM events'), app.db.all('SELECT id FROM tasks'), onLists(app)]).toEqual([[], [], []])
+    await app.answerAlert('OK')
+    await settle(app)
+    expect(chosen(app)).toEqual(['Shopping'])
+    await app.press('Add 3 items')
+    await settle(app)
+    expect(app.screen.text()).toContain('Added 1 event, 1 chore, 1 list item.')
+    expect(onLists(app)).toEqual([{ list_id: 'shop', text: 'Water bottle' }])
+  })
+
+  it('that the screen knows to be deleted is not used any more', async () => {
+    const app = await withLists()
+    expect(chosen(app)).toEqual(['Camp'])
+    write(app, "DELETE FROM lists WHERE id = 'camp'")
+    await heard(app)
+    expect(chosen(app)).toEqual(['Shopping'])
+    await app.press('Add 3 items')
+    await settle(app)
+    expect(onLists(app)).toEqual([{ list_id: 'shop', text: 'Water bottle' }])
   })
 })
 
