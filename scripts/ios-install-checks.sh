@@ -6,8 +6,9 @@
 # on made-up files (on a Mac: it needs plutil).
 #
 # The caller defines die and fail_with_log, and sets OPENSLATE_ICLOUD_SYNC,
-# OPENSLATE_WIDGETS, OPENSLATE_SHARE, EXPECTED_ICLOUD_CONTAINER,
-# DEFAULT_BUNDLE_ID and DERIVED_DATA (the build folder).
+# OPENSLATE_WIDGETS, OPENSLATE_SHARE, OPENSLATE_SIRI_SCHEMAS,
+# EXPECTED_ICLOUD_CONTAINER, DEFAULT_BUNDLE_ID and DERIVED_DATA (the build
+# folder).
 
 # The extensions that a build can have, each with its flag, the end of its bundle
 # identifier and its key for the App Group, as in the app.plugin.js of
@@ -142,15 +143,16 @@ hard_links() { otool -l "$1" | awk '$1 == "cmd" { hard = ($2 == "LC_LOAD_DYLIB")
 
 # The app starts from iOS 15.1 on. A hard link to a framework that came later
 # would stop it at launch on an older system, so these must be weak ones:
-# FoundationModels (modules/openslate-foundation-models), AppIntents
-# (modules/openslate-commands), and ActivityKit and RelevanceKit, which
-# "import WidgetKit" brings along (modules/openslate-widgets, in every build).
+# FoundationModels (modules/openslate-foundation-models), AppIntents and, with
+# OPENSLATE_SIRI_SCHEMAS=1, GeoToolbox (modules/openslate-commands), and
+# ActivityKit and RelevanceKit, which "import WidgetKit" brings along
+# (modules/openslate-widgets, in every build).
 # $1: the app's binary, $2: the app.
 check_hard_links() {
   local binary="$1" app="$2" links item framework since
   links="$(hard_links "$binary")" || die "otool could not read $binary"
   [[ -n "$links" ]] || die "otool named no linked library of $binary, so the links to newer frameworks are not known."
-  for item in "FoundationModels 26" "AppIntents 16" "ActivityKit 16.1" "RelevanceKit 26"; do
+  for item in "FoundationModels 26" "AppIntents 16" "GeoToolbox 26" "ActivityKit 16.1" "RelevanceKit 26"; do
     read -r framework since <<<"$item"
     if grep -q "/$framework\.framework/" <<<"$links"; then
       die "$app links $framework hard, which exists from iOS $since on, so an older system would stop the app at launch."
@@ -178,6 +180,28 @@ check_siri_phrases() {
   for file in Metadata.appintents/root.ssu.yaml Metadata.appintents/nlu/nlu.lzfse; do
     [[ -s "$app/$file" ]] || die "$app lacks $file, so Siri would not know the phrases of OpenSlate. Nothing was installed. Delete the build folder $DERIVED_DATA and run this script again. If it stops here again, search $log for AppIntentsSSUTraining, the step that writes these files. Xcode 27.1 and 27.2 write both (xcode-select -p shows which Xcode is used)."
   done
+}
+
+# The trial for Siri AI (OPENSLATE_SIRI_SCHEMAS, docs/specs/smart-home.md, 5.8)
+# uses Apple's schemas, which the SDK has from iOS 27 on. $1: the version of the
+# SDK, such as 27.2.
+check_siri_schemas_sdk() {
+  [[ "$OPENSLATE_SIRI_SCHEMAS" == "1" ]] || return 0
+  [[ "$1" =~ ^[0-9]+(\.[0-9]+)*$ && "${1%%.*}" -ge 27 ]] \
+    || die "OPENSLATE_SIRI_SCHEMAS=1 needs the iOS SDK 27 or newer, found '$1'. Choose Xcode 27 with xcode-select, or build without the flag."
+}
+
+# Whether the built app offers Apple's schema for a new reminder to Siri, exactly
+# when the flag is set. Without it in the metadata, a try on the iPhone would say
+# nothing. $1: the app.
+check_siri_schemas() {
+  local file="$1/Metadata.appintents/extract.actionsdata"
+  [[ -s "$file" ]] || die "$1 lacks Metadata.appintents/extract.actionsdata, so Siri would know no action of OpenSlate."
+  if [[ "$OPENSLATE_SIRI_SCHEMAS" == "1" ]]; then
+    grep -q '"CreateReminderIntent"' "$file" || die "$1 does not offer Apple's schema for a new reminder, although OPENSLATE_SIRI_SCHEMAS is 1. Nothing was installed."
+  elif grep -q '"CreateReminderIntent"' "$file"; then
+    die "$1 offers Apple's schema for a new reminder, but OPENSLATE_SIRI_SCHEMAS is not 1. It may be left from an earlier build: delete the build folder $DERIVED_DATA and try again."
+  fi
 }
 
 # One value of an Info.plist, or nothing. $1: the file, $2: the key.

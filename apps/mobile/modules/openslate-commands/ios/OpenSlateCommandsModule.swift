@@ -41,8 +41,8 @@ public final class OpenSlateCommandsModule: Module {
     }
 
     // An unknown advice keeps the file, and an unknown question is only a sentence.
-    Function("finish") { (run: String, advice: String, sentence: String, lost: String, question: [String: String]?) -> Bool in
-      CommandBridge.shared.finish(run, CommandQueue.Advice(rawValue: advice) ?? .keep, sentence, lost: lost, question: CommandQuestion(question))
+    Function("finish") { (run: String, advice: String, sentence: String, lost: String, question: [String: String]?, done: Bool) -> Bool in
+      CommandBridge.shared.finish(run, CommandQueue.Advice(rawValue: advice) ?? .keep, sentence, lost: lost, question: CommandQuestion(question), done: done)
     }
 
     Function("waiting") { () -> [String] in

@@ -18,6 +18,8 @@ export interface FakeQueue extends QueueNative {
   said: { run: string; sentence: string | null }[]
   /** What Siri had to ask, for each entry of `said`. */
   asked: (QueueQuestion | null)[]
+  /** Whether the command was done, for each entry of `said`. */
+  done: boolean[]
   /** Work in the background that has begun and not ended. */
   working: Set<number>
   /** An intent hands over a command. It is saved first when it adds something. */
@@ -42,6 +44,7 @@ export function fakeQueue(): FakeQueue {
     files: [],
     said: [],
     asked: [],
+    done: [],
     working: new Set(),
     put: (id, text, place = 'waiting') => void q.files.push({ id, place, text }),
     intent(id, text, { saved = true } = {}) {
@@ -71,7 +74,7 @@ export function fakeQueue(): FakeQueue {
       if (!r || r.over || r.claimed || [...runs.values()].some((o) => o.command === r.command && o.claimed)) return false
       return (r.claimed = true)
     },
-    finish(run, advice, sentence, lost, question) {
+    finish(run, advice, sentence, lost, question, done) {
       const r = runs.get(run)
       runs.delete(run)
       if (!r) return false
@@ -81,6 +84,7 @@ export function fakeQueue(): FakeQueue {
       else if (file && advice !== 'keep') file.place = advice
       q.said.push({ run, sentence: !r.awaited ? null : advice === 'keep' && !file ? lost : sentence })
       q.asked.push(question)
+      q.done.push(done)
       return r.awaited
     },
     waiting: () => q.files.filter((f) => f.place === 'waiting').map((f) => f.id),

@@ -83,6 +83,8 @@ public final class CommandBridge: @unchecked Sendable {
   // Guarded by `lock`.
   private var waiting: [String: Waiting] = [:]
   private var runs: [String: Run] = [:]
+  /// The runs whose command is done and whose intent has not asked about it yet (`wasDone`).
+  private var done: Set<String> = []
   /// The commands about which Siri is talking with a person, and until when that is believed.
   private var talks: [String: Date] = [:]
   /// Asked while JavaScript did not listen yet.
@@ -234,9 +236,10 @@ public final class CommandBridge: @unchecked Sendable {
   /// The end of a run: the file first, then the claim, then the answer. When the command should be kept and is not in
   /// the queue (it could not be saved, or the queue was emptied), nobody may hear that it was saved: `lost` is said. When
   /// it is there but only a person can go on with it, nobody may hear that it will be added by itself. `question` is what
-  /// the sentence asks. False when nobody waits for the answer any more.
+  /// the sentence asks. `done`: the command is done, now or in an earlier run. False when nobody waits for the answer any
+  /// more.
   @discardableResult
-  func finish(_ id: String, _ advice: CommandQueue.Advice, _ sentence: String, lost: String, question: CommandQuestion? = nil) -> Bool {
+  func finish(_ id: String, _ advice: CommandQueue.Advice, _ sentence: String, lost: String, question: CommandQuestion? = nil, done: Bool = false) -> Bool {
     lock.lock()
     // Out of the reach of the time limit from here on.
     let command = waiting.removeValue(forKey: id)
@@ -257,9 +260,17 @@ public final class CommandBridge: @unchecked Sendable {
     }
     lock.lock()
     runs[id] = nil
+    if done, command != nil { self.done.insert(id) }
     lock.unlock()
     command?.continuation.resume(returning: question.map { .asks(said, $0, dropped: dropped) } ?? .answered(said))
     return command != nil
+  }
+
+  /// Whether the command of an answer is done. Asked once, directly after the answer.
+  func wasDone(_ request: Request) -> Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    return done.remove(request.id) != nil
   }
 
   /// Begins a run for a command of the queue, to be ended with `finish`. Nil when it is not there, cannot be read, or is

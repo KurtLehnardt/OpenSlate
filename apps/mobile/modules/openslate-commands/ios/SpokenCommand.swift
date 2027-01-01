@@ -30,7 +30,7 @@ public struct SpokenCommand {
   }
 
   /// The same in every step of a conversation, and so is the time: "tomorrow" is the day after the one when it was said.
-  let id = UUID().uuidString
+  public let id = UUID().uuidString
   let createdAt = Date()
   let kind: String
   let values: [String: Any]
@@ -83,14 +83,33 @@ public struct SpokenCommand {
 
   @MainActor
   func answer(on bridge: CommandBridge, locked: Bool?, limit: TimeInterval, start: @MainActor () -> Void) async -> String {
+    await end(on: bridge, locked: locked, limit: limit, start: start).sentence
+  }
+
+  /// The sentence, and whether the command is done. What waits in the queue is not done, and neither is what nobody knows.
+  public struct Ending: Equatable, Sendable {
+    public let sentence: String
+    public let done: Bool
+  }
+
+  /// For an intent that has to give back what it added, and not only a sentence.
+  @MainActor
+  public func end(limit: TimeInterval = SpokenCommand.limit, start: @MainActor () -> Void) async -> Ending {
+    await end(on: .shared, locked: Self.isLocked(), limit: limit, start: start)
+  }
+
+  @MainActor
+  func end(on bridge: CommandBridge, locked: Bool?, limit: TimeInterval, start: @MainActor () -> Void) async -> Ending {
     var saved = false
     switch await send(.first, saved: &saved, on: bridge, locked: locked, limit: limit, start: start) {
-    case .says(let sentence), .asks(let sentence, _): return sentence
+    case .did(let sentence): return Ending(sentence: sentence, done: true)
+    case .says(let sentence), .asks(let sentence, _): return Ending(sentence: sentence, done: false)
     }
   }
 
-  /// What came of one step: something to say, which is the end, or something to ask a person.
-  enum Step: Equatable { case says(String), asks(String, CommandQuestion) }
+  /// What came of one step: something to say, which is the end, or something to ask a person. `did`: the command is done,
+  /// now or in an earlier run.
+  enum Step: Equatable { case did(String), says(String), asks(String, CommandQuestion) }
 
   /// Which step it is, for the file in the queue. `more` are the values that it adds to the command.
   enum Turn {
@@ -128,7 +147,7 @@ public struct SpokenCommand {
     }
     start()
     switch await bridge.ask(request, limit: limit) {
-    case .answered(let sentence): return .says(sentence)
+    case .answered(let sentence): return bridge.wasDone(request) ? .did(sentence) : .says(sentence)
     case .asks(let sentence, let question, let dropped):
       if dropped { saved = false }
       return .asks(sentence, question)

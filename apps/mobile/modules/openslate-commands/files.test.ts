@@ -14,6 +14,7 @@ const REQUIRED = [
   'app-target/GroceryIntents.swift',
   'app-target/OpenSlateShortcuts.swift',
   'app-target/OpenSlateTestIntent.swift',
+  'app-target/ReminderSchemas.swift',
   'app-target/TodayIntents.swift',
   'expo-module.config.json',
   'index.ts',
@@ -83,13 +84,15 @@ describe('openslate-commands native files', () => {
     }
   })
 
-  it('every type in the app target starts only on iOS 17 or later, and every intent runs without a screen and on a locked device', () => {
+  it('every type in the app target starts only on iOS 17 or later (the trial for Siri AI: 27), and every intent runs without a screen and on a locked device', () => {
     for (const file of readdirSync(join(MODULE_DIR, 'app-target'), { recursive: true })) {
       const swift = code(`app-target/${file}`)
       const types = swift.match(/^(struct|enum|class|actor|extension) .*$/gm) ?? []
       expect(types.length).toBeGreaterThan(0)
-      expect(swift.match(/@available\(iOS 17\.0, \*\)\n(struct|enum|class|actor|extension) /g)).toHaveLength(types.length)
-      const intents = swift.match(/: AppIntent \{/g)?.length ?? 0
+      const since = file === 'ReminderSchemas.swift' ? '27' : '17'
+      const available = new RegExp(`@available\\(iOS ${since}\\.0, \\*\\)\\n(@App(Intent|Entity|Enum)\\(schema: [.\\w]+\\)\\n)?(struct|enum|class|actor|extension) `, 'g')
+      expect(swift.match(available), String(file)).toHaveLength(types.length)
+      const intents = swift.match(/: AppIntent \{|^@AppIntent\(/gm)?.length ?? 0
       expect(swift.match(/static let openAppWhenRun = false/g)?.length ?? 0, String(file)).toBe(intents)
       expect(swift.match(/static let authenticationPolicy = IntentAuthenticationPolicy\.alwaysAllowed/g)?.length ?? 0, String(file)).toBe(intents)
     }
@@ -107,6 +110,21 @@ describe('openslate-commands native files', () => {
     expect(today).toContain('SpokenCommand("agenda.read", adds: false)')
     expect(today).toContain('SpokenCommand("dinner.read", adds: false)')
     expect(today).not.toMatch(/CommandBridge|CommandQueue|isProtectedDataAvailable/)
+  })
+
+  it('the trial for Siri AI has one action, writes through SpokenCommand, and gives iOS nothing that is stored', () => {
+    const trial = code('app-target/ReminderSchemas.swift')
+    expect(trial.match(/@AppIntent\(.*/g)).toEqual(['@AppIntent(schema: .reminders.createReminder)'])
+    // The same command as "Add to Groceries" sends.
+    expect(trial).toContain('SpokenCommand("grocery.add", ["items": title], adds: true)')
+    expect(trial.match(/SpokenCommand\(/g)).toHaveLength(1)
+    expect(trial).not.toMatch(/CommandBridge|CommandQueue|isProtectedDataAvailable/)
+    // Refused before the command, and a result only for what was done.
+    expect(trial.indexOf('if hasMore { throw')).toBeGreaterThan(0)
+    expect(trial.indexOf('if hasMore { throw')).toBeLessThan(trial.indexOf('SpokenCommand('))
+    expect(trial).toMatch(/guard end\.done else \{ throw NotAdded\(sentence: end\.sentence\) \}[\s\S]*return \.result\(/)
+    // No search index (decision 3), no Reminders permission, no tool intent, no second provider of shortcuts.
+    expect(trial).not.toMatch(/IndexedEntity|CoreSpotlight|CSSearchable|indexAppEntities|EventKit|INIntent|AppShortcut|ToolIntent|\.donate\(/)
   })
 
   it('an event is only added through the conversation that reads it back, and only "Change it" brings the app to the front', () => {
@@ -132,9 +150,9 @@ describe('openslate-commands native files', () => {
 describe('the config plugin', () => {
   const require = createRequire(import.meta.url)
   const plugin = require('./app.plugin.js') as {
-    (config: object, props?: { testIntent?: boolean }): { mods?: { ios?: Record<string, unknown> } }
+    (config: object, props?: { testIntent?: boolean; siriSchemas?: boolean }): { mods?: { ios?: Record<string, unknown> } }
     addToAppTarget(project: object, projectName: string, files: string[]): object
-    removeTestIntent(project: object, projectName: string): object
+    removeFromAppTarget(project: object, projectName: string, files: string[]): object
   }
   const folders: string[] = []
 
@@ -184,7 +202,7 @@ describe('the config plugin', () => {
     return (require('xcode') as { project(file: string): { parseSync(): { writeSync(): string } } }).project(file).parseSync()
   }
 
-  it('takes the test intent out of a project that had it, and leaves the other intents and the framework', () => {
+  it.each(['OpenSlateTestIntent.swift', 'ReminderSchemas.swift'])('takes %s out of a project that had it, and leaves the other intents and the framework', (optional) => {
     const intents = ['GroceryIntents.swift', 'EventIntents.swift', 'TodayIntents.swift', 'OpenSlateShortcuts.swift']
     const project = emptyProject()
     plugin.addToAppTarget(project, 'OpenSlate', intents)
@@ -192,12 +210,12 @@ describe('the config plugin', () => {
     expect(before).toMatch(/GroceryIntents\.swift in Sources/)
     for (const file of intents) expect(before).toContain(`${file} in Sources`)
     expect(before).toMatch(/AppIntents\.framework in Frameworks \*\/;? = \{[^\n]*Weak/)
-    plugin.addToAppTarget(project, 'OpenSlate', [...intents, 'OpenSlateTestIntent.swift'])
-    expect(project.writeSync()).toMatch(/OpenSlateTestIntent\.swift in Sources/)
-    plugin.removeTestIntent(project, 'OpenSlate')
+    plugin.addToAppTarget(project, 'OpenSlate', [...intents, optional])
+    expect(project.writeSync()).toContain(`${optional} in Sources`)
+    plugin.removeFromAppTarget(project, 'OpenSlate', [optional])
     expect(project.writeSync()).toBe(before)
     // Nothing to remove: the project stays as it is.
-    plugin.removeTestIntent(project, 'OpenSlate')
+    plugin.removeFromAppTarget(project, 'OpenSlate', [optional])
     expect(project.writeSync()).toBe(before)
   })
 
@@ -206,8 +224,8 @@ describe('the config plugin', () => {
     folders.push(root)
     mkdirSync(join(root, 'OpenSlate'))
     writeFileSync(join(root, 'OpenSlate/AppDelegate.swift'), '')
-    const prebuild = async (testIntent: boolean) => {
-      const config = plugin({ name: 'OpenSlate', slug: 'skylite' }, { testIntent })
+    const prebuild = async (testIntent: boolean, siriSchemas = false) => {
+      const config = plugin({ name: 'OpenSlate', slug: 'skylite' }, { testIntent, siriSchemas })
       const mod = config.mods!.ios!.dangerous as (c: object) => Promise<unknown>
       await mod({ ...config, modRequest: { platform: 'ios', modName: 'dangerous', platformProjectRoot: root, projectName: 'OpenSlate' }, modResults: {} })
       return readdirSync(join(root, 'OpenSlate'), { recursive: true }).sort()
@@ -227,6 +245,13 @@ describe('the config plugin', () => {
     expect(provider().match(/AppShortcut\(/g)).toHaveLength(6)
     // Over the ios folder that the build with the flag left.
     await plain()
+    // The trial for Siri AI adds its one file and changes no other.
+    const texts = () => always.map((file) => readFileSync(join(root, 'OpenSlate', file), 'utf8'))
+    const before = texts()
+    expect(await prebuild(false, true)).toEqual([...always, 'ReminderSchemas.swift'].sort())
+    expect(texts()).toEqual(before)
+    expect(readFileSync(join(root, 'OpenSlate/ReminderSchemas.swift'), 'utf8')).toBe(read('app-target/ReminderSchemas.swift'))
+    await plain()
   })
 
   it('app.config.ts gives Siri no second name: it did not help, and other apps have it (docs/specs/smart-home.md, 5.7)', async () => {
@@ -235,18 +260,24 @@ describe('the config plugin', () => {
     expect(makeConfig({ config: {} } as never).ios!.infoPlist).not.toHaveProperty('INAlternativeAppNames')
   })
 
-  it('app.config.ts passes OPENSLATE_TEST_INTENT on, and refuses it in the store build', async () => {
+  it.each([
+    ['OPENSLATE_TEST_INTENT', 'testIntent'],
+    ['OPENSLATE_SIRI_SCHEMAS', 'siriSchemas'],
+  ])('app.config.ts passes %s on, and refuses it in the store build', async (flag, prop) => {
+    const off = { testIntent: false, siriSchemas: false }
+    for (const name of ['OPENSLATE_TEST_INTENT', 'OPENSLATE_SIRI_SCHEMAS']) vi.stubEnv(name, '')
     vi.stubEnv('EXPO_PUBLIC_EAS_PROJECT_ID', '00000000-0000-4000-8000-000000000000')
     const { default: makeConfig } = await import('../../app.config')
     const props = () =>
       ((makeConfig({ config: {} } as never).plugins ?? []) as [string, unknown][]).find((p) => p[0] === './modules/openslate-commands/app.plugin.js')?.[1]
-    vi.stubEnv('OPENSLATE_TEST_INTENT', '')
-    expect(props()).toEqual({ testIntent: false })
-    vi.stubEnv('OPENSLATE_TEST_INTENT', '1')
-    expect(props()).toEqual({ testIntent: true })
-    vi.stubEnv('OPENSLATE_TEST_INTENT', 'yes')
-    expect(props).toThrow(/must be 1/)
-    vi.stubEnv('OPENSLATE_TEST_INTENT', '1')
+    expect(props()).toEqual(off)
+    vi.stubEnv(flag, '0')
+    expect(props()).toEqual(off)
+    vi.stubEnv(flag, '1')
+    expect(props()).toEqual({ ...off, [prop]: true })
+    vi.stubEnv(flag, 'yes')
+    expect(props).toThrow(`${flag} must be 1`)
+    vi.stubEnv(flag, '1')
     vi.stubEnv('EAS_BUILD', 'true')
     vi.stubEnv('EAS_BUILD_PROFILE', 'production')
     vi.stubEnv('EAS_BUILD_PLATFORM', 'ios')
