@@ -41,6 +41,8 @@ async function open(over: Over = {}): Promise<App> {
   await settle(fake.app)
   return fake.app
 }
+/** The texts that stand below each other in a long text. */
+const blocksOf = (app: App, id: string) => Array.from(app.screen.getByTestId(id).children, (b) => b.textContent ?? '')
 /** Types the flyer, asks, and agrees on the sheet about this text. */
 async function askAbout(app: App, text = FLYER) {
   await typeLong(app, BOX, text)
@@ -105,6 +107,21 @@ describe('the text of a document', () => {
     await settle(app)
     expect(saved(app)).toEqual(before)
     expect(requests()).toHaveLength(1)
+  })
+
+  it('that is long is drawn in blocks, which together are what is sent', async () => {
+    const app = await open()
+    const long = Array.from({ length: 700 }, (_, i) => `Item ${i} of the newsletter${i % 9 === 0 ? '\n' : ''}`).join('\n')
+    await typeLong(app, BOX, long)
+    await app.press(READ_TEXT)
+    await settle(app)
+    const shown = blocksOf(app, 'document-to-send')
+    expect(shown.length).toBeGreaterThan(20)
+    expect(Math.max(...shown.map((b) => b.length))).toBeLessThanOrEqual(600)
+    await app.press('Send text')
+    await pinIfAsked(app)
+    const { messages } = JSON.parse(String(requests()[0].body)) as { messages: Array<{ content: string }> }
+    expect(`<data>\n${shown.join('\n')}\n</data>`).toBe(messages[0].content)
   })
 
   it('is asked about every time, without the consent text again', async () => {

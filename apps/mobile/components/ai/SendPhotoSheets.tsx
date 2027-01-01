@@ -5,6 +5,7 @@ import type { SendQuestion } from '../../hooks/useQuestion'
 import { documentPreview, photoRequestText, photoSheetText, textSheetText, type RequestPreview } from '../../lib/ai/consent'
 import { MIN_TAP_TARGET, useAppTheme, type Palette } from '../../theme'
 import { Text } from '../ui/Text'
+import { TextBlocks } from '../ui/TextBlocks'
 import { AiConsentSheet } from './AiConsentSheet'
 import { AskSheet } from './AskSheet'
 
@@ -86,9 +87,7 @@ function TextSheet({ visible, question: { to, payload, cut }, onYes, onNo, onClo
     <AskSheet visible={visible} title={text.title} yesLabel={text.send} onYes={onYes} onClose={onClose} onNo={onNo}>
       <Text style={styles.body}>{text.body}</Text>
       <View style={styles.document}>
-        <Text selectable style={styles.documentText}>
-          {payload.text}
-        </Text>
+        <TextBlocks text={payload.text} style={styles.documentText} testID="document-to-send" />
       </View>
       <ExactlySent request={request} visible={visible} />
     </AskSheet>
@@ -117,9 +116,7 @@ function ExactlySent({ request, visible }: { request: RequestPreview; visible: b
       {open ? (
         <View style={styles.preview}>
           <Text style={styles.previewHeading}>{request.heading}</Text>
-          <Text selectable style={styles.previewText}>
-            {request.text}
-          </Text>
+          <TextBlocks text={request.text} style={styles.previewText} testID="request-to-send" />
           <Text style={styles.previewText}>The key, the name of the model and the form the answer must have are sent with it.</Text>
         </View>
       ) : null}
