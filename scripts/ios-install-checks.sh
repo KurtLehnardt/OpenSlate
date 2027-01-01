@@ -176,7 +176,7 @@ remove_old_siri_products() {
 check_siri_phrases() {
   local app="$1" log="$2" file
   for file in Metadata.appintents/root.ssu.yaml Metadata.appintents/nlu/nlu.lzfse; do
-    [[ -s "$app/$file" ]] || die "$app lacks $file, so Siri would not know the phrases of OpenSlate. Nothing was installed. Delete the build folder $DERIVED_DATA and run this script again. If it stops here again, search $log for AppIntentsSSUTraining, the step that writes these files, and build with Xcode 27.1, with which they were seen (xcode-select -p shows which Xcode is used)."
+    [[ -s "$app/$file" ]] || die "$app lacks $file, so Siri would not know the phrases of OpenSlate. Nothing was installed. Delete the build folder $DERIVED_DATA and run this script again. If it stops here again, search $log for AppIntentsSSUTraining, the step that writes these files. Xcode 27.1 and 27.2 write both (xcode-select -p shows which Xcode is used)."
   done
 }
 
