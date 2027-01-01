@@ -68,6 +68,13 @@ final class SharedItems: @unchecked Sendable {
   /// For a build that cannot reach the folder: an earlier one could, and nobody has emptied it since.
   static func mayBeLeft(own: URL = SharedItems.own) -> Bool { FileManager.default.fileExists(atPath: noteFile(own).path) }
 
+  /// Erase all data in such a build. False: something may be left. Then the next build that can reach it deletes it first.
+  static func clearLater(own: URL = SharedItems.own) -> Bool {
+    guard mayBeLeft(own: own) else { return true }
+    _ = write(Data([1]), to: noteFile(own))
+    return false
+  }
+
   // MARK: - Names
 
   private static func milliseconds(_ now: Date) -> Int { Int(now.timeIntervalSince1970 * 1000) }
@@ -179,7 +186,7 @@ final class SharedItems: @unchecked Sendable {
     if !prepared {
       // An erase that could not delete everything. Nothing from before it may come back.
       if let note = try? Data(contentsOf: noteFile), !note.isEmpty, !empty() { return [] }
-      prepared = writeNote(Data())
+      prepared = Self.write(Data(), to: noteFile)
     }
     return sweep(now)
   }
@@ -233,7 +240,7 @@ final class SharedItems: @unchecked Sendable {
     try? files.removeItem(at: takenRoot)
     guard empty(), !files.fileExists(atPath: takenRoot.path) else {
       prepared = false
-      _ = writeNote(Data([1]))
+      _ = Self.write(Data([1]), to: noteFile)
       return false
     }
     try? files.removeItem(at: noteFile)
@@ -248,12 +255,12 @@ final class SharedItems: @unchecked Sendable {
     return !files.fileExists(atPath: root.path)
   }
 
-  private func writeNote(_ data: Data) -> Bool {
+  private static func write(_ data: Data, to noteFile: URL) -> Bool {
     do {
-      try files.createDirectory(at: noteFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+      try FileManager.default.createDirectory(at: noteFile.deletingLastPathComponent(), withIntermediateDirectories: true)
       try data.write(to: noteFile)
       // On another device there is no shared folder, because that is in no backup either.
-      try Self.keepOutOfBackups(noteFile)
+      try keepOutOfBackups(noteFile)
       return true
     } catch {
       return false

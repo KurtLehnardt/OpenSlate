@@ -444,7 +444,8 @@ async function finishRestore(
 
 // ---------------------------------------------------------------- erase
 
-export interface EraseDeps extends GateDeps, FlowUi, Required<Pick<EraseOptions, 'cancelNotifications' | 'sweepCaches' | 'deleteWidgetFile'>> {
+export interface EraseDeps
+  extends GateDeps, FlowUi, Required<Pick<EraseOptions, 'cancelNotifications' | 'sweepCaches' | 'deleteWidgetFile'>>, Pick<EraseOptions, 'deleteSharedItems'> {
   waiting?: WaitingCommands
   getDb(): Promise<Driver>
   onError?(err: unknown): void
@@ -464,6 +465,15 @@ export const ERASE_WIDGETS_UNREACHABLE =
   'All data was erased, but an earlier version of OpenSlate had Home Screen widgets, and its copy of your next days ' +
   '(event titles, names and chore counts) may still be on this device. This version cannot delete it. ' +
   'A version with widgets removes it when it starts.'
+
+export const ERASE_SHARED_FAILED =
+  'All data was erased, but something that you shared to OpenSlate could not be deleted. ' +
+  'It is removed the next time OpenSlate starts.'
+
+/** As for the widgets: this version has no access to the place (docs/specs/share-extension.md, section 3.4). */
+export const ERASE_SHARED_UNREACHABLE =
+  'All data was erased, but you could share to an earlier version of OpenSlate, and something from there may still be ' +
+  'on this device. This version cannot delete it. A version that you can share to removes it when it starts.'
 
 /** Some of them can be gone already. */
 export const ERASE_COMMANDS_FAILED =
@@ -511,11 +521,14 @@ async function eraseUnlocked(deps: EraseDeps, opts: { stale: boolean }): Promise
       cancelNotifications: deps.cancelNotifications,
       sweepCaches: deps.sweepCaches,
       deleteWidgetFile: deps.deleteWidgetFile,
+      deleteSharedItems: deps.deleteSharedItems,
     })
     if (!result.secureCleared) await deps.alert('PIN not removed yet', ERASE_SECURE_FAILED)
     if (!result.cachesSwept) await deps.alert('Some files remain', ERASE_CACHES_FAILED)
     if (result.widgetFile === 'left') await deps.alert('A copy for the widgets remains', ERASE_WIDGETS_FAILED)
     if (result.widgetFile === 'unreachable') await deps.alert('A copy for the widgets may remain', ERASE_WIDGETS_UNREACHABLE)
+    if (result.sharedItems === 'left') await deps.alert('Something you shared remains', ERASE_SHARED_FAILED)
+    if (result.sharedItems === 'unreachable') await deps.alert('Something you shared may remain', ERASE_SHARED_UNREACHABLE)
     return result
   } catch (err) {
     deps.onError?.(err)

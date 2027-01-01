@@ -56,10 +56,12 @@ async function prebuild(plugins: Plugin[], root = template(), base = config()): 
 
 function files(root: string): Record<string, string> {
   const out: Record<string, string> = {}
-  for (const entry of readdirSync(join(root, 'ios'), { recursive: true, withFileTypes: true })) {
-    if (!entry.isFile()) continue
-    const path = join(entry.parentPath, entry.name)
-    out[path.slice(join(root, 'ios').length + 1)] = readFileSync(path, 'utf8')
+  for (const name of readdirSync(join(root, 'ios'), { recursive: true }).map(String)) {
+    try {
+      out[name] = readFileSync(join(root, 'ios', name), 'utf8')
+    } catch (err) {
+      if ((err as { code?: string }).code !== 'EISDIR') throw err // A folder has no text.
+    }
   }
   return out
 }

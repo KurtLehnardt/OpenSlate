@@ -37,7 +37,7 @@ describe('openslate-share native files', () => {
   it('every Swift file and every required file is tracked by git (not hidden by a .gitignore rule)', () => {
     const tracked = trackedFiles()
     if (tracked === null) return
-    const swift = ['ios', 'target'].flatMap((dir) => readdirSync(join(MODULE_DIR, dir)).map((file) => `${dir}/${file}`))
+    const swift = ['ios', 'target'].flatMap((dir) => readdirSync(join(MODULE_DIR, dir), { recursive: true }).map((file) => `${dir}/${file}`))
     for (const file of [...REQUIRED, ...swift, '../extension-target.js']) expect(tracked, `${file} is not in git`).toContain(file)
   })
 

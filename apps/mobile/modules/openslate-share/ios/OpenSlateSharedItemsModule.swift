@@ -30,7 +30,7 @@ public final class OpenSlateSharedItemsModule: Module {
     // Not async: Erase all data must know the result. False: something is left. In a build that cannot reach the folder,
     // false says that an earlier build may have left something.
     Function("clear") { () -> Bool in
-      Self.items?.clear() ?? !SharedItems.mayBeLeft()
+      Self.items?.clear() ?? SharedItems.clearLater()
     }
   }
 

@@ -201,6 +201,12 @@ func erase(_ base: URL) throws {
   check("the next start of the app finishes it", place.items.waiting() == [] && names(place.root) == [])
   let later = try place.add("later")
   check("after that new items are shown", place.items.waiting() == [later])
+
+  // A build without the extension after one with it.
+  check("such a build says that something may be left", !SharedItems.clearLater(own: place.own))
+  check("the next build with the extension deletes it first", place.items.waiting() == [] && names(place.root) == [])
+  let never = try Place(base)
+  check("a build that never had it says nothing", SharedItems.clearLater(own: never.own) && !files.fileExists(atPath: never.note.path))
 }
 
 func input(_ base: URL) async throws {

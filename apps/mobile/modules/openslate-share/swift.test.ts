@@ -51,7 +51,7 @@ describe.skipIf(!mac)(mac ? 'the shared folder, on this Mac' : 'the shared folde
 
 describe.skipIf(!simulator)('the extension compiles (skipped, needs a Mac)', () => {
   it('for iOS 15.1, as an extension, without a warning', () => {
-    const sources = [...readdirSync(path('target')).map((file) => path(`target/${file}`)), path('ios/SharedItems.swift')]
+    const sources = [...readdirSync(path('target'), { recursive: true }).map((file) => path(`target/${file}`)), path('ios/SharedItems.swift')]
     const target = `${process.arch === 'arm64' ? 'arm64' : 'x86_64'}-apple-ios15.1-simulator`
     inFolder((dir) =>
       writeFileSync(
