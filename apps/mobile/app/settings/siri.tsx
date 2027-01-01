@@ -70,8 +70,10 @@ export default function SiriSettingsScreen() {
             HomePod
           </Text>
           <View style={styles.card}>
-            <Text style={styles.body}>In the Home app, turn on Recognize My Voice and Personal Requests.</Text>
-            <Text style={styles.body}>HomePod uses your own iPad or iPhone, so OpenSlate must be on it.</Text>
+            <Text style={styles.body}>
+              HomePod uses your iPhone. Keep both on the same Wi-Fi, set My Location to the iPhone, and have OpenSlate on it.
+            </Text>
+            <Text style={styles.body}>In the Home app, turn on Recognize My Voice and Personal Content (or Personal Requests).</Text>
           </View>
 
           <Text style={[styles.sectionTitle, styles.nextSection]} accessibilityRole="header">

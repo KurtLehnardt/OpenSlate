@@ -43,6 +43,10 @@ The maintainer reads every issue and replies there.
   2. Tap "Add Action", search for "OpenSlate" and choose "Add to Groceries".
      Leave "Items" empty and tap "Done".
   3. Say "Run Pantry time", without "OpenSlate".
+- **What does a HomePod need for Siri?** It uses your iPhone. Keep both on the
+  same Wi-Fi, set My Location to the iPhone, and have OpenSlate on it. In the
+  Home app, turn on Recognize My Voice and Personal Content (or Personal
+  Requests).
 - **Can I use Alexa?** For events, through a calendar that both sides know: a
   Google, Apple or Microsoft calendar. In More > Calendars & weather > Alexa,
   choose the calendar that new events go to. OpenSlate then shows all events of

@@ -100,7 +100,6 @@ describe('Settings > Siri', () => {
       expect(host.textContent).toContain(group.title)
       for (const phrase of group.phrases) expect(host.textContent).toContain(`“${phrase}”`)
     }
-    expect(host.textContent).toContain('Recognize My Voice and Personal Requests')
     expect(host.textContent).toContain('Waiting from Siri')
     expect(host.textContent).toContain('Nothing needs your decision.')
     const headers = Array.from(host.querySelectorAll('[role="header"]')).map((h) => h.textContent)
@@ -125,6 +124,14 @@ describe('Settings > Siri', () => {
     const { host } = mount(createElement(SiriSettingsScreen))
     expect(host.textContent).not.toMatch(/may not know|Pantry time/)
     expect(host.textContent).toContain('There you can give an action a shorter name of your own.')
+  })
+
+  it.each(['17.5', '27.3.1'])('names what a HomePod needs (iOS %s)', (version) => {
+    state.version = version
+    const { host } = mount(createElement(SiriSettingsScreen))
+    for (const text of ['same Wi-Fi', 'My Location to the iPhone', 'Recognize My Voice and Personal Content', 'Personal Requests', 'have OpenSlate on it']) {
+      expect(host.textContent).toContain(text)
+    }
   })
 
   it('has the switch for a locked device, off by default and not to be touched before it was read', () => {
