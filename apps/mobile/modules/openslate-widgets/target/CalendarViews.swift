@@ -423,9 +423,9 @@ private struct MediumDay: View {
   var body: some View {
     let listed = [Option(rows: 2, titleLines: 2), Option(rows: 2, titleLines: 1), Option(rows: 1, titleLines: 1)]
     let bare = [Option(rows: 0, titleLines: 1)]
-    // With nothing left today the next day is kept before the text grows.
-    let keepsNext = day.isCalm && day.next != nil
-    Fitting(options: keepsNext ? listed : listed + bare, otherwise: keepsNext ? bare : []) { option in
+    // With nothing timed left, the lines beside the card (all-day events or the next day) are kept before the text grows.
+    let keepsLines = day.isCalm && (day.next != nil || (day.card == nil && !day.allDay.isEmpty))
+    Fitting(options: keepsLines ? listed : listed + bare, otherwise: keepsLines ? bare : []) { option in
       MediumLayout(day: day, rows: option.rows, titleLines: option.titleLines)
     }
   }

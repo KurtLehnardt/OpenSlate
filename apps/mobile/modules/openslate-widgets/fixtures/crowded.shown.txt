@@ -163,8 +163,9 @@ at +28200 s
 at +31800 s
  Thursday, May 13
  small: (Nothing more today) Tomorrow: 9:00 AM | Dentist | 9:00 to 9:30 AM -> skylite:///event/e7
- medium: (Nothing more today) +2
-  Tomorrow: 9:00 AM | Dentist | 9:00 to 9:30 AM; 3:00 PM | Choir | 3:00 to 4:00 PM
+ medium: (Nothing more today) +0
+    All day | Spirit week with a very long name that nobody can read at once | Day 2 of 3
+    All day | Library books back | All day
  large: (Nothing more today) +0
   all day: All day | Spirit week with a very long name that nobody can read at once | Day 2 of 3
   all day: All day | Library books back | All day
@@ -223,7 +224,8 @@ at +107400 s
 at +114600 s
  Friday, May 14 [As of Thursday]
  small: (Nothing more today) -: - -> skylite:///calendar?day=2027-05-14
- medium: (Nothing more today) +1
+ medium: (Nothing more today) +0
+    All day | Spirit week with a very long name that nobody can read at once | Day 3 of 3
  large: (Nothing more today) +0
   all day: All day | Spirit week with a very long name that nobody can read at once | Day 3 of 3
 at +125400 s

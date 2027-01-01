@@ -105,6 +105,7 @@ private struct Sheet: View {
     ]
     let second: [Scene] = try [
       Scene(name: "all-day only", moment: day(file("all-day"))),
+      Scene(name: "timed over, all-day left", moment: day(crowded) { $0.card.kind == "over" && !$0.allDay.isEmpty }),
       Scene(name: "empty day", moment: day(file("empty"))),
       Scene(name: "unread, 24 h", moment: day(file("partial-24h"))),
       Scene(name: "as of an earlier day", moment: day(crowded) { $0.note != nil }),

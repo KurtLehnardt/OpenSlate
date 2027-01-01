@@ -220,7 +220,7 @@ Only the app reads EventKit, with the permission it has, and only the calendars 
 | Widget | Sizes | Content | Tap |
 |---|---|---|---|
 | **Next event** | Small | Label ("Next", "Now", "Tomorrow"), title in up to three lines, time, colour bar | The event |
-| **Today** | Medium | Day, and beside each other the card and up to two more lines (running first, then later), "+ 2 more". With nothing left today the lines are those of the next day | Card and lines: the event. Elsewhere: the day in the calendar |
+| **Today** | Medium | Day, and beside each other the card and up to two more lines (running first, then later), "+ 2 more". With nothing timed left today the lines are those of the next day; beside "Nothing more today" they are today's all-day events, where there are any | Card and lines: the event. Elsewhere: the day in the calendar |
 | | Large (iPhone and iPad) | Day, all-day events, the card, running and later ones, then the first events of the next day that has any | The same |
 | **Chores** | Small | Up to three people with "2 of 5" | The chore wall |
 | | Medium, large | Up to four or eight rows: mark, name, bar, count; "Anyone" has its own row | A row: that person on the chore wall |
@@ -240,6 +240,7 @@ Only routes that exist: `/event/<id>`, the external event routes from `routeForE
 | Nothing today | "Nothing planned today" ("Nothing else today" beside an all-day event), and below it the next day that has something |
 | Everything is over | "Nothing more today", then "Tomorrow" with its first event |
 | Only all-day events | The all-day event in the place of the card (2.3). An event of several days says "Day 2 of 3" |
+| Timed events over, all-day events left | "Nothing more today" with the all-day events listed (medium: beside it; large: above it). A size without room for the list names the first of them on the card instead of the words, so that no "+ 2 more" stands beside "Nothing more today" |
 | Several at the same time | The card as on Today, the rest as running or later lines |
 | Long title | Up to three lines on the small widget, two on a card and one in a list; then a little smaller (to 80 %), then cut at the end with "…". A time is never cut |
 | A calendar unread and no event to show | "Some calendars could not be loaded" stands where the card would be |
@@ -253,7 +254,7 @@ Only routes that exist: `/event/<id>`, the external event routes from `routeForE
 - **Light and dark** follow iOS. WidgetKit draws both in advance. The colours are those of the app's Light and Dark themes (a test compares them), so an event without a colour of its own has a near-black or near-white bar. The other themes (Sepia, High Contrast, Pastel) are not copied: iOS can also take the background and the colours away. Event and member colours are the same as in the app.
 - **Tinted and clear** (iOS 18 and 26): iOS removes the background and draws everything in white or one tint [7]. So the bar and the avatar are marked with `widgetAccentable`, the name is always written, and progress is always also a number. Nothing is said by colour alone.
 - **Background:** `containerBackground(for: .widget)`, which iOS 17 requires [6].
-- **Dynamic Type:** system text styles, no fixed sizes. When the text grows, a widget shows fewer rows and a larger "+ 4 more", and the time stays whole. Lines are left out first; when what must stay still does not fit, the text stops growing. So the large widget grows the most, and the small and medium ones little. With nothing left today, the next day stays before the text grows. The app's own text size setting does not apply.
+- **Dynamic Type:** system text styles, no fixed sizes. When the text grows, a widget shows fewer rows and a larger "+ 4 more", and the time stays whole. Lines are left out first; when what must stay still does not fit, the text stops growing. So the large widget grows the most, and the small and medium ones little. With nothing timed left, the lines beside the card (all-day events or the next day) stay before the text grows. The app's own text size setting does not apply.
 - **VoiceOver:** each row is one element and reads `say`. The bar, the mark and the colour are hidden from it. Each row says that it opens the event or the chore wall.
 
 ### 5.5 Ticking a chore in the widget: a later step

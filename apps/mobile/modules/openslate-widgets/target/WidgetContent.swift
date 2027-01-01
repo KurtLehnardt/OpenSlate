@@ -89,8 +89,10 @@ struct WidgetDay: Equatable {
 
   /// Today's events with a time beside the card: those that are on, then those to come.
   var timed: [Row] { running.map { Row(line: $0, isNow: true) } + later.map { Row(line: $0, isNow: false) } }
-  /// With nothing timed left, the card may show the first all-day event, which is also the first of `allDay`.
-  private var cardIsAllDay: Bool { isCalm && card != nil }
+  /// With nothing timed left, the all-day event that stands on the card of a size that does not list them: the one the
+  /// file put there, which is also the first of `allDay`, or that first one where the file says "Nothing more today"
+  /// (section 2.3). A count beside those words would say that there is more today after all.
+  private var eventOfDay: Line? { isCalm ? card ?? (calm == nil ? nil : allDay.first) : nil }
 
   // MARK: - The small widget: one event
 
@@ -119,15 +121,19 @@ struct WidgetDay: Equatable {
     let next: Next?
   }
 
+  /// Beside a card without an event ("Nothing more today") the lines are today's all-day events.
   func medium(rows limit: Int) -> Medium {
-    let shown = Array(timed.prefix(limit))
-    let unlisted = max(0, allDay.count - (cardIsAllDay ? 1 : 0))
+    let listsAllDay = isCalm && card == nil
+    let lines = listsAllDay ? allDay.map { Row(line: $0, isNow: false) } : timed
+    let shown = Array(lines.prefix(limit))
+    let onCard = isCalm ? (shown.isEmpty ? eventOfDay : nil) : card
+    let unlisted = max(0, allDay.count - (isCalm && onCard != nil ? 1 : 0))
     let hidden = more + unlisted + timed.count - shown.count
     var following: Next?
     if isCalm, shown.isEmpty, limit > 0, let next, !next.events.isEmpty {
       following = Next(day: next.day, link: next.link, events: Array(next.events.prefix(limit)), more: 0)
     }
-    return Medium(card: card, rows: shown, hidden: hidden, next: following)
+    return Medium(card: onCard, rows: shown, hidden: hidden, next: following)
   }
 
   // MARK: - The large widget: all-day events, the card, the rest of today and the next day
@@ -146,7 +152,7 @@ struct WidgetDay: Equatable {
     let days = Array(allDay.prefix(allDayLimit))
     let rows = Array(timed.prefix(rowLimit))
     // A list of the all-day events says the calm words; without one the card names the event (section 2.3).
-    let onCard = cardIsAllDay && days.isEmpty ? card : nil
+    let onCard = days.isEmpty ? eventOfDay : nil
     let unlisted = max(0, allDay.count - days.count - (onCard != nil ? 1 : 0))
     let hidden = more + unlisted + timed.count - rows.count
     var following: Next?
