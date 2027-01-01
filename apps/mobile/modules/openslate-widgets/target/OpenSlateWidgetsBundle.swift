@@ -6,6 +6,7 @@ import WidgetKit
 @main
 struct OpenSlateWidgetsBundle: WidgetBundle {
   var body: some Widget {
-    TestWidget()
+    NextEventWidget()
+    TodayWidget()
   }
 }

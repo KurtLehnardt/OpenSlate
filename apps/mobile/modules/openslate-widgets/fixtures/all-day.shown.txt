@@ -1,0 +1,55 @@
+at +0 s
+ Thursday, May 13
+ small: Today: All day | Grandma visits | Day 2 of 3 -> skylite:///event/e1
+ medium: Today: All day | Grandma visits | Day 2 of 3 +1
+  Monday, May 17: All day | School holiday | All day
+ large: (Nothing else today) +0
+  all day: All day | Grandma visits | Day 2 of 3
+  all day: All day | Library books back | All day
+  Monday, May 17 +0
+    All day | School holiday | All day
+at +53100 s
+ Friday, May 14 [As of Thursday]
+ small: Today: All day | Grandma visits | Day 3 of 3 -> skylite:///event/e1
+ medium: Today: All day | Grandma visits | Day 3 of 3 +0
+  Monday, May 17: All day | School holiday | All day
+ large: (Nothing else today) +0
+  all day: All day | Grandma visits | Day 3 of 3
+  Monday, May 17 +0
+    All day | School holiday | All day
+at +139500 s
+ Saturday, May 15 [As of Thursday]
+ small: (Nothing planned today) Monday, May 17: All day | School holiday | All day -> skylite:///event/external?key=ics%3Ac1%3Ae3%3A2027-05-17T00%3A00%3A00.000Z
+ medium: (Nothing planned today) +0
+  Monday, May 17: All day | School holiday | All day
+ large: (Nothing planned today) +0
+  Monday, May 17 +0
+    All day | School holiday | All day
+at +225900 s
+ Sunday, May 16 [As of Thursday]
+ small: (Nothing planned today) Tomorrow: All day | School holiday | All day -> skylite:///event/external?key=ics%3Ac1%3Ae3%3A2027-05-17T00%3A00%3A00.000Z
+ medium: (Nothing planned today) +0
+  Tomorrow: All day | School holiday | All day
+ large: (Nothing planned today) +0
+  Tomorrow +0
+    All day | School holiday | All day
+at +312300 s
+ Monday, May 17 [As of Thursday]
+ small: Today: All day | School holiday | All day -> skylite:///event/external?key=ics%3Ac1%3Ae3%3A2027-05-17T00%3A00%3A00.000Z
+ medium: Today: All day | School holiday | All day +0
+ large: (Nothing else today) +0
+  all day: All day | School holiday | All day
+at +398700 s
+ Tuesday, May 18 [As of Thursday]
+ small: (Nothing planned today) -: - -> skylite:///calendar?day=2027-05-18
+ medium: (Nothing planned today) +0
+ large: (Nothing planned today) +0
+at +485100 s
+ Wednesday, May 19 [As of Thursday]
+ small: (Nothing planned today) -: - -> skylite:///calendar?day=2027-05-19
+ medium: (Nothing planned today) +0
+ large: (Nothing planned today) +0
+at +571500 s
+ (Open OpenSlate to update)
+again: +86400 s
+at the end of the file: Open OpenSlate to update

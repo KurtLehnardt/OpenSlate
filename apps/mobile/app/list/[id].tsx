@@ -1,9 +1,7 @@
-import React, { useCallback, useState } from 'react';
-import { StyleSheet, TouchableOpacity } from 'react-native';
-import { Stack, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
+import React, { useCallback } from 'react';
+import { useLocalSearchParams, useNavigation } from 'expo-router';
 import { ListDetail } from '../../components/lists/ListDetail';
-import { MIN_TAP_TARGET, useAppTheme } from '../../theme';
+import { useLeaveScreen } from '../../components/layout/useLeaveScreen';
 
 /**
  * Pushed list screen (phones, iPad compact/medium widths, and skylite:// deep
@@ -14,52 +12,19 @@ import { MIN_TAP_TARGET, useAppTheme } from '../../theme';
  * `?add=1` asks for the keyboard in the add field (the Today screen's "Add"). A link is input from outside: it moves
  * the focus and nothing else, and only that value counts. It is cleared once used, so that the same link works again.
  *
- * A link that starts the app opens this screen with nothing behind it, and the
- * stack then draws no back button: this route's own one leads to the Lists tab
- * (issue #481).
+ * Started by a link, its back button leads to the Lists tab (useLeaveScreen, issue #481).
  */
 export default function ListDetailScreen() {
   const { id, add } = useLocalSearchParams<{ id: string; add?: string }>();
-  const router = useRouter();
   // The screen's own setParams: router.setParams would act on whatever screen is focused by then.
   const navigation = useNavigation();
   const addUsed = useCallback(() => navigation.setParams({ add: undefined } as never), [navigation]);
-  const { colors } = useAppTheme();
-  const [nothingBehind] = useState(() => !router.canGoBack());
-  const leave = useCallback(
-    () => (nothingBehind ? router.replace('/(tabs)/lists') : router.back()),
-    [router, nothingBehind]
-  );
+  const { leave, header } = useLeaveScreen('/(tabs)/lists', 'Shows all lists');
 
   return (
     <>
-      {nothingBehind ? (
-        <Stack.Screen
-          options={{
-            headerLeft: () => (
-              <TouchableOpacity
-                onPress={leave}
-                style={styles.back}
-                accessibilityRole="button"
-                accessibilityLabel="Back"
-                accessibilityHint="Shows all lists"
-              >
-                <Ionicons name="chevron-back" size={24} color={colors.textPrimary} />
-              </TouchableOpacity>
-            ),
-          }}
-        />
-      ) : null}
+      {header}
       <ListDetail id={id} focusAdd={add === '1'} onAddFocused={addUsed} onDeleted={leave} />
     </>
   );
 }
-
-const styles = StyleSheet.create({
-  back: {
-    minWidth: MIN_TAP_TARGET,
-    minHeight: MIN_TAP_TARGET,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-});

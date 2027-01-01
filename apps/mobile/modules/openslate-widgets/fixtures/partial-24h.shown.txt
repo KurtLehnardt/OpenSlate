@@ -1,0 +1,55 @@
+at +0 s
+ Thursday, May 13 [Some calendars could not be loaded]
+ small: Saturday, May 15: 18:00 | Pizza night | 18:00 to 18:45 -> skylite:///(tabs)/meals?week=2027-05-15
+ medium: (-) +0
+  Saturday, May 15: 18:00 | Pizza night | 18:00 to 18:45
+ large: (-) +0
+  Saturday, May 15 +0
+    18:00 | Pizza night | 18:00 to 18:45
+at +10200 s
+ Friday, May 14 [As of Thursday] [Some calendars could not be loaded]
+ small: Tomorrow: 18:00 | Pizza night | 18:00 to 18:45 -> skylite:///(tabs)/meals?week=2027-05-15
+ medium: (-) +0
+  Tomorrow: 18:00 | Pizza night | 18:00 to 18:45
+ large: (-) +0
+  Tomorrow +0
+    18:00 | Pizza night | 18:00 to 18:45
+at +96600 s
+ Saturday, May 15 [As of Thursday] [Some calendars could not be loaded]
+ small: Next: 18:00 | Pizza night | 18:00 to 18:45 -> skylite:///(tabs)/meals?week=2027-05-15
+ medium: Next: 18:00 | Pizza night | 18:00 to 18:45 +0
+ large: Next: 18:00 | Pizza night | 18:00 to 18:45 +0
+at +161400 s
+ Saturday, May 15 [As of Thursday] [Some calendars could not be loaded]
+ small: Now: Now | Pizza night | until 18:45 -> skylite:///(tabs)/meals?week=2027-05-15
+ medium: Now: Now | Pizza night | until 18:45 +0
+ large: Now: Now | Pizza night | until 18:45 +0
+at +164100 s
+ Saturday, May 15 [As of Thursday] [Some calendars could not be loaded]
+ small: -: - -> skylite:///calendar?day=2027-05-15
+ medium: (-) +0
+ large: (-) +0
+at +183000 s
+ Sunday, May 16 [As of Thursday] [Some calendars could not be loaded]
+ small: -: - -> skylite:///calendar?day=2027-05-16
+ medium: (-) +0
+ large: (-) +0
+at +269400 s
+ Monday, May 17 [As of Thursday] [Some calendars could not be loaded]
+ small: -: - -> skylite:///calendar?day=2027-05-17
+ medium: (-) +0
+ large: (-) +0
+at +355800 s
+ Tuesday, May 18 [As of Thursday] [Some calendars could not be loaded]
+ small: -: - -> skylite:///calendar?day=2027-05-18
+ medium: (-) +0
+ large: (-) +0
+at +442200 s
+ Wednesday, May 19 [As of Thursday] [Some calendars could not be loaded]
+ small: -: - -> skylite:///calendar?day=2027-05-19
+ medium: (-) +0
+ large: (-) +0
+at +528600 s
+ (Open OpenSlate to update)
+again: +86400 s
+at the end of the file: Open OpenSlate to update

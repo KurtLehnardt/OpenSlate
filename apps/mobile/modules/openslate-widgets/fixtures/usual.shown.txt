@@ -1,0 +1,102 @@
+at +0 s
+ Thursday, May 13
+ small: Next: 4:30 PM | Football | 4:30 to 5:30 PM -> skylite:///event/e2
+ medium: Next: 4:30 PM | Football | 4:30 to 5:30 PM +0
+  * Now | Piano lesson | until 4:00 PM
+    7:00 PM | Parents' evening | 7:00 to 8:30 PM
+ large: Next: 4:30 PM | Football | 4:30 to 5:30 PM +0
+  * Now | Piano lesson | until 4:00 PM
+    7:00 PM | Parents' evening | 7:00 to 8:30 PM
+  Tomorrow +0
+    9:00 AM | Dentist | 9:00 to 9:30 AM
+at +1200 s
+ Thursday, May 13
+ small: Next: 4:30 PM | Football | 4:30 to 5:30 PM -> skylite:///event/e2
+ medium: Next: 4:30 PM | Football | 4:30 to 5:30 PM +0
+    7:00 PM | Parents' evening | 7:00 to 8:30 PM
+ large: Next: 4:30 PM | Football | 4:30 to 5:30 PM +0
+    7:00 PM | Parents' evening | 7:00 to 8:30 PM
+  Tomorrow +0
+    9:00 AM | Dentist | 9:00 to 9:30 AM
+at +3000 s
+ Thursday, May 13
+ small: Next: 7:00 PM | Parents' evening | 7:00 to 8:30 PM -> skylite:///event/ek%3A%7B%22e%22%3A%22ev1%22%2C%22s%22%3A%222027-05-13T23%3A00%3A00.000Z%22%7D
+ medium: Next: 7:00 PM | Parents' evening | 7:00 to 8:30 PM +0
+  * Now | Football | until 5:30 PM
+ large: Next: 7:00 PM | Parents' evening | 7:00 to 8:30 PM +0
+  * Now | Football | until 5:30 PM
+  Tomorrow +0
+    9:00 AM | Dentist | 9:00 to 9:30 AM
+at +6600 s
+ Thursday, May 13
+ small: Next: 7:00 PM | Parents' evening | 7:00 to 8:30 PM -> skylite:///event/ek%3A%7B%22e%22%3A%22ev1%22%2C%22s%22%3A%222027-05-13T23%3A00%3A00.000Z%22%7D
+ medium: Next: 7:00 PM | Parents' evening | 7:00 to 8:30 PM +0
+ large: Next: 7:00 PM | Parents' evening | 7:00 to 8:30 PM +0
+  Tomorrow +0
+    9:00 AM | Dentist | 9:00 to 9:30 AM
+at +12000 s
+ Thursday, May 13
+ small: Now: Now | Parents' evening | until 8:30 PM -> skylite:///event/ek%3A%7B%22e%22%3A%22ev1%22%2C%22s%22%3A%222027-05-13T23%3A00%3A00.000Z%22%7D
+ medium: Now: Now | Parents' evening | until 8:30 PM +0
+ large: Now: Now | Parents' evening | until 8:30 PM +0
+  Tomorrow +0
+    9:00 AM | Dentist | 9:00 to 9:30 AM
+at +17400 s
+ Thursday, May 13
+ small: (Nothing more today) Tomorrow: 9:00 AM | Dentist | 9:00 to 9:30 AM -> skylite:///event/e4
+ medium: (Nothing more today) +0
+  Tomorrow: 9:00 AM | Dentist | 9:00 to 9:30 AM
+ large: (Nothing more today) +0
+  Tomorrow +0
+    9:00 AM | Dentist | 9:00 to 9:30 AM
+at +30000 s
+ Friday, May 14 [As of Thursday]
+ small: Next: 9:00 AM | Dentist | 9:00 to 9:30 AM -> skylite:///event/e4
+ medium: Next: 9:00 AM | Dentist | 9:00 to 9:30 AM +0
+ large: Next: 9:00 AM | Dentist | 9:00 to 9:30 AM +0
+  Tomorrow +0
+    9:00 PM | Night hike 🌙 | 9:00 PM to 1:00 AM
+at +62400 s
+ Friday, May 14 [As of Thursday]
+ small: Now: Now | Dentist | until 9:30 AM -> skylite:///event/e4
+ medium: Now: Now | Dentist | until 9:30 AM +0
+ large: Now: Now | Dentist | until 9:30 AM +0
+  Tomorrow +0
+    9:00 PM | Night hike 🌙 | 9:00 PM to 1:00 AM
+at +64200 s
+ Friday, May 14 [As of Thursday]
+ small: (Nothing more today) Tomorrow: 9:00 PM | Night hike 🌙 | 9:00 PM to 1:00 AM -> skylite:///event/e5
+ medium: (Nothing more today) +0
+  Tomorrow: 9:00 PM | Night hike 🌙 | 9:00 PM to 1:00 AM
+ large: (Nothing more today) +0
+  Tomorrow +0
+    9:00 PM | Night hike 🌙 | 9:00 PM to 1:00 AM
+at +116400 s
+ Saturday, May 15 [As of Thursday]
+ small: Next: 9:00 PM | Night hike 🌙 | 9:00 PM to 1:00 AM -> skylite:///event/e5
+ medium: Next: 9:00 PM | Night hike 🌙 | 9:00 PM to 1:00 AM +0
+ large: Next: 9:00 PM | Night hike 🌙 | 9:00 PM to 1:00 AM +0
+at +202800 s
+ Sunday, May 16 [As of Thursday]
+ small: Now: Now | Night hike 🌙 | until 1:00 AM -> skylite:///event/e5
+ medium: Now: Now | Night hike 🌙 | until 1:00 AM +0
+ large: Now: Now | Night hike 🌙 | until 1:00 AM +0
+at +289200 s
+ Monday, May 17 [As of Thursday]
+ small: (Nothing planned today) -: - -> skylite:///calendar?day=2027-05-17
+ medium: (Nothing planned today) +0
+ large: (Nothing planned today) +0
+at +375600 s
+ Tuesday, May 18 [As of Thursday]
+ small: (Nothing planned today) -: - -> skylite:///calendar?day=2027-05-18
+ medium: (Nothing planned today) +0
+ large: (Nothing planned today) +0
+at +462000 s
+ Wednesday, May 19 [As of Thursday]
+ small: (Nothing planned today) -: - -> skylite:///calendar?day=2027-05-19
+ medium: (Nothing planned today) +0
+ large: (Nothing planned today) +0
+at +548400 s
+ (Open OpenSlate to update)
+again: +86400 s
+at the end of the file: Open OpenSlate to update

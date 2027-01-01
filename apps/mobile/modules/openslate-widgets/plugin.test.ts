@@ -141,7 +141,7 @@ describe('the widgets plugin with the flag', () => {
     const inPhase = (target: { buildPhases: { value: string }[] }, isa: string) =>
       target.buildPhases.flatMap(({ value }) => (project.hash.project.objects[isa]?.[value]?.files ?? []) as { comment: string }[]).map((f) => f.comment.split(' in ')[0])
     const swift = readdirSync(join(import.meta.dirname, 'target'), { recursive: true }).map(String).sort()
-    expect(swift).toContain('TestWidget.swift')
+    expect(swift).toContain('CalendarWidgets.swift')
     expect(inPhase(widgets, 'PBXSourcesBuildPhase').sort()).toEqual(swift)
     expect(inPhase(widgets, 'PBXFrameworksBuildPhase')).toEqual(['WidgetKit.framework', 'SwiftUI.framework'])
     for (const file of [...swift, 'WidgetKit.framework', 'SwiftUI.framework']) {

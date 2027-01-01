@@ -1,7 +1,7 @@
 import React, { useMemo } from 'react'
 import { View, ScrollView, StyleSheet, TouchableOpacity } from 'react-native'
 import { Text } from '../../components/ui/Text'
-import { useLocalSearchParams, useRouter } from 'expo-router'
+import { useLocalSearchParams } from 'expo-router'
 import { useQuery } from '@tanstack/react-query'
 import { useHousehold } from '../../contexts/HouseholdContext'
 import { externalToCalendarEvent } from '../../lib/external-calendar/to-calendar-event'
@@ -12,6 +12,8 @@ import { useTimeFormat } from '../../hooks/useTimeFormat'
 import { EXTERNAL_DETAIL_NOTE, describeExternalWhen } from '../../lib/external-calendar/detail'
 import { useAppTheme, readableOnLoose, type Palette } from '../../theme'
 import { resolveEventColor } from '../../lib/event-colors'
+import { useLeaveScreen } from '../../components/layout/useLeaveScreen'
+import { homePath } from '../../lib/shell/route'
 
 /**
  * Read-only detail of an event from a calendar the household subscribes to. It
@@ -20,12 +22,12 @@ import { resolveEventColor } from '../../lib/event-colors'
  * the saved copy.
  */
 export default function ExternalEventDetailScreen() {
-  const router = useRouter()
   const { colors } = useAppTheme()
   const styles = useMemo(() => makeStyles(colors), [colors])
   const timeFmt = useTimeFormat()
   const { key } = useLocalSearchParams<{ key?: string }>()
-  const { timezone, members } = useHousehold()
+  const { timezone, members, startOnToday } = useHousehold()
+  const { leave, header } = useLeaveScreen(homePath(startOnToday), startOnToday ? 'Shows Today' : 'Shows the calendar')
   // The route carries only the key (never an address or anything about the event); the event is read again from the saved copy.
   const { data: found = null } = useQuery({
     queryKey: ['external-event', key],
@@ -38,8 +40,9 @@ export default function ExternalEventDetailScreen() {
   if (!event) {
     return (
       <View style={styles.empty}>
+        {header}
         <Text style={styles.emptyText}>This event is no longer available. Open it from the calendar again.</Text>
-        <TouchableOpacity style={styles.button} onPress={() => router.back()} accessibilityRole="button" accessibilityLabel="Go back">
+        <TouchableOpacity style={styles.button} onPress={leave} accessibilityRole="button" accessibilityLabel="Go back">
           <Text style={styles.buttonText}>Go back</Text>
         </TouchableOpacity>
       </View>
@@ -51,6 +54,7 @@ export default function ExternalEventDetailScreen() {
 
   return (
     <View style={styles.container}>
+      {header}
       <ScreenContainer variant="form" style={styles.content}>
         <ScrollView contentContainerStyle={styles.scrollContent}>
           <View style={[styles.banner, { backgroundColor: color }]}>

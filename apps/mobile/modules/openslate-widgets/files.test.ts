@@ -2,7 +2,8 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { SNAPSHOT_MAX_BYTES, SNAPSHOT_VERSION, TEST_WIDGET } from './index'
+import { THEMES } from '../../theme/themes'
+import { SNAPSHOT_MAX_BYTES, SNAPSHOT_VERSION, WIDGET_KINDS } from './index'
 
 /** The native files must be in git, and both sides of the shared file must agree. The rules on network and databases are in lib/no-cloud-code.test.ts. */
 const MODULE_DIR = import.meta.dirname
@@ -14,7 +15,9 @@ const REQUIRED = [
   'ios/OpenSlateWidgetFileModule.swift',
   'ios/WidgetFile.swift',
   'target/OpenSlateWidgetsBundle.swift',
-  'target/TestWidget.swift',
+  'target/CalendarViews.swift',
+  'target/CalendarWidgets.swift',
+  'target/WidgetContent.swift',
   'target/WidgetReader.swift',
 ]
 const read = (file: string): string => readFileSync(join(MODULE_DIR, file), 'utf8')
@@ -76,7 +79,7 @@ describe('openslate-widgets native files', () => {
     expect([...read('ios/OpenSlateWidgetFile.podspec').matchAll(/source_files\s*=\s*(.+)/g)].map((m) => m[1])).toEqual(['"**/*.swift"'])
   })
 
-  it('app and widgets agree on the key, the path, the limit, the version and the name of the widget', () => {
+  it('app and widgets agree on the key, the path, the limit and the version', () => {
     const writer = read('ios/WidgetFile.swift')
     const reader = read('target/WidgetReader.swift')
     const value = (text: string, name: string) => new RegExp(`static let ${name} = (.+)`).exec(text)?.[1]
@@ -86,7 +89,63 @@ describe('openslate-widgets native files', () => {
     expect(value(reader, 'path')).toBe(JSON.stringify(`${JSON.parse(value(writer, 'folder')!)}/${JSON.parse(value(writer, 'name')!)}`))
     expect(value(reader, 'limit')).toBe(value(writer, 'limit'))
     expect(value(reader, 'version')).toBe(String(SNAPSHOT_VERSION))
-    expect(value(read('target/TestWidget.swift'), 'kind')).toBe(JSON.stringify(TEST_WIDGET))
+  })
+
+  it('the app reloads every widget of the extension by its name, and only those', () => {
+    const swift = readdirSync(join(MODULE_DIR, 'target'), { recursive: true }).map((file) => read(`target/${String(file)}`)).join('\n')
+    const names = [...swift.matchAll(/static let kind = "(\w+)"/g)].map((m) => m[1])
+    const widgets = [...swift.matchAll(/struct (\w+): Widget \{/g)].map((m) => m[1])
+    expect(names.sort()).toEqual([...WIDGET_KINDS.calendar, ...WIDGET_KINDS.chores, ...WIDGET_KINDS.everyWrite].sort())
+    expect(names).toHaveLength(widgets.length)
+    const bundle = read('target/OpenSlateWidgetsBundle.swift')
+    for (const widget of widgets) expect(bundle).toContain(`${widget}()`)
+  })
+
+  it("the widgets have the colours of the app's Light and Dark themes", () => {
+    const views = read('target/CalendarViews.swift')
+    for (const theme of ['light', 'dark'] as const) {
+      const tuple = new RegExp(`static let ${theme} = \\((.+)\\)`).exec(views)![1]
+      const colors = Object.fromEntries([...tuple.matchAll(/(\w+): "(#\w{6})"/g)].map((m) => [m[1], m[2]]))
+      const palette = THEMES[theme].palette
+      expect(colors).toEqual({
+        surface: palette.surface,
+        primaryLight: palette.primaryLight,
+        primaryDark: palette.primaryDark,
+        textPrimary: palette.textPrimary,
+        textSecondary: palette.textSecondary,
+        primary: palette.primary,
+      })
+    }
+  })
+
+  it('every title, time and count of the family is hidden where iOS asks for privacy', () => {
+    const lines = read('target/CalendarViews.swift').split('\n')
+    const family = lines.filter((line) => /Text\((?:row\.)?line\.(?:title|lead|time)\)|Text\(WidgetWords\.more|Text\(text\)\.font\(\.subheadline\)/.test(line))
+    expect(family).toHaveLength(7)
+    for (const line of family) expect(line).toContain('.privacySensitive()')
+  })
+
+  // swift.test.ts draws the pictures only on request; this mistake cut the sentences at large text.
+  it('the notices are given the height of the widget, so that they can choose what fits', () => {
+    const views = read('target/CalendarViews.swift')
+    const notice = views.slice(views.indexOf('private struct Notice'), views.indexOf('struct NextEventView'))
+    expect(notice).toContain('Fitting(')
+    // The words themselves keep their full height; nothing around the choice does.
+    expect(notice.match(/\.fixedSize\(/g)).toHaveLength(1)
+  })
+
+  // Seen in the pictures at large text: "+ 3 m…" beside "As of Thursday".
+  it('the count beside the heading of the medium widget keeps its width', () => {
+    expect(read('target/CalendarViews.swift')).toContain('More(content.hidden).fixedSize().layoutPriority(3)')
+  })
+
+  it('the sentences of the widgets are those of the specification', () => {
+    const content = read('target/WidgetContent.swift')
+    const spec = read('../../../../docs/specs/widgets.md')
+    for (const name of ['update', 'fill']) {
+      const sentence = new RegExp(`static let ${name} = "(.+)"`).exec(content)![1]
+      expect(spec).toContain(`"${sentence}"`)
+    }
   })
 
   it('the file can be read after the first unlock, is replaced in one step and stays out of device backups', () => {
