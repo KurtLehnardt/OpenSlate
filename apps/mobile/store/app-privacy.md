@@ -180,9 +180,13 @@ Before a version with AI is submitted, the owner decides whether to declare more
   has seen it and agreed, for each photo. Whatever can be seen in it goes with it.
 - **Reading a photographed recipe in the photo import** (#187) sends the photos of its
   pages in the same way, after a parent has seen them and agreed.
-- **For recipes, diets, foods to leave out or a photo:** one reading is
+- **Reading a document in Import events** (#183) sends the whole text of it, or one photo
+  of it, after a parent has seen it and agreed, for each document. Names, addresses, phone
+  numbers and notes about health that are in the document go with it. Web and email
+  addresses are taken out of the text where the app recognizes them.
+- **For recipes, diets, foods to leave out, a document or a photo:** one reading is
   that nothing is declared, because Apple's "third-party partners" are vendors whose
   code is in the app, no provider's code is, and the family has its own contract
   with the provider. The cautious reading is to declare Other User Content, Health if
-  diets and allergies are sent, and Photos or Videos if a photo is sent. Recommended:
+  diets, allergies or a document are sent, and Photos or Videos if a photo is sent. Recommended:
   the cautious one. The question is also in `docs/specs/recipe-ideas.md`, section 9.

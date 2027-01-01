@@ -26,7 +26,7 @@ import {
   type AiUsageMonth,
 } from '../../lib/ai/settings'
 import { aiSections, aiSettingsVisible, consentState, needsKey, testMessage, type ConsentState } from '../../lib/ai/setup'
-import { providerOf, sameReceiver, type ModelInfo, type ProviderId, type Receiver } from '../../lib/ai/types'
+import { providerOf, sameReceiver, type ConsentKind, type ModelInfo, type ProviderId, type Receiver } from '../../lib/ai/types'
 import { getDb } from '../../lib/db/client'
 import { logError } from '../../lib/logger'
 import { MIN_TAP_TARGET, useAppTheme, type Palette } from '../../theme'
@@ -37,6 +37,8 @@ interface Saved {
   /** Who gets the requests. Null while an own address is chosen and none is saved. */
   to: Receiver | null
   consent: ConsentState
+  /** The consent for documents, which is given in the event import. */
+  documents: ConsentState
   /** The last four characters, none of a very short key, or null when no key is saved. */
   keyEnd: string | null
   /** With Labs off: every provider that still has a key here. */
@@ -85,6 +87,12 @@ export default function AiSettingsScreen() {
   const [busy, setBusy] = useState<null | 'save' | 'test'>(null)
   const [message, setMessage] = useState<(Said & { part: Part }) | null>(null)
   const [sheetOpen, setSheetOpen] = useState(false)
+  /** What the sheet is about. It stays while the sheet slides away. */
+  const [sheetKind, setSheetKind] = useState<ConsentKind>('recipes')
+  const openSheet = (kind: ConsentKind) => {
+    setSheetKind(kind)
+    setSheetOpen(true)
+  }
   /** The test that was started last, from the tap on, so that a second tap finds it before anything is drawn. */
   const testing = useRef<AbortController | null>(null)
   const saving = useRef(false)
@@ -103,6 +111,7 @@ export default function AiSettingsScreen() {
     const provider = await readAiProvider(d)
     const labsOn = await isAiLabsOn(d)
     const to = await readAiReceiver(d)
+    const consent = await readAiConsent(d)
     // With Labs off the Keychain is read only when there may be a key to remove, of any provider.
     const left = labsOn ? { ok: true as const, value: [] } : await savedAiKeys()
     const key = !left.ok ? left : labsOn ? await aiKeys.lastFour(to ?? 'compatible') : { ok: true as const, value: left.value[0]?.end ?? null }
@@ -111,7 +120,8 @@ export default function AiSettingsScreen() {
       provider,
       to,
       leftKeys: left.ok ? left.value : [],
-      consent: consentState(await readAiConsent(d), to),
+      consent: consentState(consent, to),
+      documents: consentState(consent, to, 'documents'),
       keyEnd: key.ok ? key.value : null,
       keyProblem: key.ok ? null : key.message,
       model: to && (await readAiModel(d, to)),
@@ -206,7 +216,7 @@ export default function AiSettingsScreen() {
     void change('consent', parent.setUp(`PIN to agree to send data to ${info.company}`), async () => {
       const no = await notForThis()
       if (no) return no
-      await giveAiConsent(await getDb(), to, new Date())
+      await giveAiConsent(await getDb(), to, new Date(), sheetKind)
       return done('Saved. You can withdraw your consent here at any time.')
     })
 
@@ -405,7 +415,7 @@ export default function AiSettingsScreen() {
     <ScrollView style={styles.container} contentContainerStyle={[styles.content, contentStyle]} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets>
       <Text style={styles.notice}>
         {`Experimental. You use your own API key or an address of your own. ${info.bills} `}
-        Plan my week can then ask AI to change a plan. To let it write new recipes too, choose it in Settings, Recipe ideas.
+        Plan my week can then ask AI to change a plan, and Import events can read a document. To let it write new recipes too, choose it in Settings, Recipe ideas.
       </Text>
 
       <View style={styles.section}>
@@ -433,9 +443,15 @@ export default function AiSettingsScreen() {
               : 'You have not agreed yet.'
         )}
         {messageIn('consent')}
-        {button(agreed ? 'Read what is sent' : 'Read and agree', () => setSheetOpen(true), agreed ? 'secondary' : 'primary', to === null || unsaved)}
+        {button(agreed ? 'Read what is sent' : 'Read and agree', () => openSheet('recipes'), agreed ? 'secondary' : 'primary', to === null || unsaved)}
         {saveFirst}
-        {saved.consent === 'none' ? null : button('Withdraw consent', () => void withdraw(), 'danger')}
+        {saved.documents === 'given' ? (
+          <>
+            {status(`You agreed to send documents to ${info.company}.`)}
+            {button('Read what is sent of documents', () => openSheet('documents'), 'secondary', unsaved)}
+          </>
+        ) : null}
+        {saved.consent === 'none' && saved.documents === 'none' ? null : button('Withdraw consent', () => void withdraw(), 'danger')}
       </View>
 
       <View style={styles.section}>
@@ -510,7 +526,7 @@ export default function AiSettingsScreen() {
         </Text>
       </View>
 
-      {to ? <AiConsentSheet visible={sheetOpen} to={to} onAgree={agree} onClose={() => setSheetOpen(false)} /> : null}
+      {to ? <AiConsentSheet visible={sheetOpen} to={to} kind={sheetKind} onAgree={agree} onClose={() => setSheetOpen(false)} /> : null}
     </ScrollView>
   )
 }

@@ -33,6 +33,8 @@ import { FAMILY_LABEL } from '../../lib/external-calendar/to-calendar-event'
 import { createAfterDismiss } from '../../lib/after-dismiss'
 import { deleteAccessNow, deleteIsGated, requireDeleteAccess } from '../../lib/delete-guard'
 import { useDeviceMode } from '../../hooks/useDeviceMode'
+import { useLeaveScreen } from '../../components/layout/useLeaveScreen'
+import { homePath } from '../../lib/shell/route'
 
 function formatDate(iso: string): string {
   const d = new Date(iso)
@@ -55,7 +57,8 @@ function describeRecurrence(rule: string): string {
 export default function EventDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>()
   const router = useRouter()
-  const { members, timezone } = useHousehold()
+  const { members, timezone, startOnToday } = useHousehold()
+  const { leave, header } = useLeaveScreen(homePath(startOnToday), startOnToday ? 'Shows Today' : 'Shows the calendar')
   const { colors } = useAppTheme()
   const timeFmt = useTimeFormat()
   const styles = useMemo(() => makeStyles(colors), [colors])
@@ -167,7 +170,7 @@ export default function EventDetailScreen() {
           })
           await refreshDevice()
           setShowEditForm(false)
-          router.back()
+          leave()
           return
         }
         const result = await updateEvent.mutateAsync({
@@ -191,7 +194,7 @@ export default function EventDetailScreen() {
         submittingRef.current = false
       }
     },
-    [event, device, editBase, timezone, members, updateEvent, queryClient, id, router, refreshDevice]
+    [event, device, editBase, timezone, members, updateEvent, queryClient, id, router, leave, refreshDevice]
   )
 
   const runDelete = useCallback(
@@ -206,7 +209,7 @@ export default function EventDetailScreen() {
             editMode: editMode as 'this' | 'thisAndFollowing' | undefined,
           })
           setShowEditForm(false)
-          router.back()
+          leave()
           // Not the detail: the event is gone, and this screen is leaving.
           void queryClient.invalidateQueries({ queryKey: [EXTERNAL_EVENTS_KEY] })
           return
@@ -216,7 +219,7 @@ export default function EventDetailScreen() {
           editMode: editMode as 'this' | 'thisAndFollowing' | 'all' | undefined,
         })
         setShowEditForm(false)
-        router.back()
+        leave()
       } catch (err) {
         if (device) void refreshDevice()
         Alert.alert(
@@ -227,7 +230,7 @@ export default function EventDetailScreen() {
         submittingRef.current = false
       }
     },
-    [event, device, timezone, members, deleteEvent, router, refreshDevice]
+    [event, device, timezone, members, deleteEvent, leave, refreshDevice]
   )
 
   /*
@@ -260,6 +263,7 @@ export default function EventDetailScreen() {
   if (isLoading) {
     return (
       <View style={styles.loadingContainer}>
+        {header}
         <ActivityIndicator size="large" color={colors.primary} />
       </View>
     )
@@ -268,12 +272,13 @@ export default function EventDetailScreen() {
   if (!event) {
     return (
       <View style={styles.loadingContainer}>
+        {header}
         <Text style={styles.errorText}>
           {isDevice ? 'This event is no longer on the calendar.' : 'Event not found'}
         </Text>
         <TouchableOpacity
           style={styles.backButton}
-          onPress={() => router.back()}
+          onPress={leave}
           accessibilityLabel="Go back"
           accessibilityRole="button"
         >
@@ -285,6 +290,7 @@ export default function EventDetailScreen() {
 
   return (
     <View style={styles.container}>
+      {header}
       <ScreenContainer variant="form" style={styles.content}>
       <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent}>
         {/* Color banner */}

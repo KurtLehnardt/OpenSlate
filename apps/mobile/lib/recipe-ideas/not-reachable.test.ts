@@ -60,11 +60,12 @@ describe('AI recipes in a release', () => {
     expect(importers('hooks/useNewRecipe.ts')).toEqual(['components/recipe-ideas/NewRecipe.tsx'])
     expect(importers('components/recipe-ideas/NewRecipe.tsx')).toEqual(['components/recipe-ideas/sources.ts'])
     expect(using(/\bLATER_SOURCES\b/)).toEqual(['app/recipe/ideas.tsx', 'components/recipe-ideas/sources.ts'])
-    // The guard gives a writer for a provider to whoever asks for one: the plan, the new recipe and the photos.
-    expect(using(/\.writer\s*(?:\?\.)?\(/)).toEqual(['hooks/useAiPlan.ts', 'hooks/useNewRecipe.ts', 'hooks/useSendPhotos.ts'])
+    // The guard gives a writer for a provider to whoever asks for one: the plan, the new recipe, the text of a document (#183) and the photos.
+    expect(using(/\.writer\s*(?:\?\.)?\(/)).toEqual(['hooks/useAiPlan.ts', 'hooks/useNewRecipe.ts', 'hooks/useSendDocument.ts', 'hooks/useSendPhotos.ts'])
+    expect(using(/generateJson\(\s*['"`]document/)).toEqual(['hooks/useSendDocument.ts'])
     expect(using(/generateJson\(\s*['"`]plan/)).toEqual(['lib/ai/meal-plan-ai.ts'])
     expect(using(/generateJson\(\s*['"`]recipe/)).toEqual(['lib/ai/measure-apple.ts', 'lib/recipe-ideas/new-recipe.ts'])
-    expect(using(/\.\s*read(?:Photo|Recipe)\s*!?\s*(?:\?\.)?\(/)).toEqual(['hooks/useSendPhotos.ts'])
+    expect(using(/\.\s*read(?:Photo|Recipe|Document)\s*!?\s*(?:\?\.)?\(/)).toEqual(['hooks/useSendPhotos.ts'])
     expect(using(/\bcreateAppleWriter\b/)).toEqual(['hooks/useNewRecipe.ts', 'lib/ai/apple.ts', 'lib/ai/measure-apple.ts'])
     // The walk works: it finds the form, what the form imports, and most of the app.
     expect(files).toEqual(expect.arrayContaining(['app/recipe/new.tsx', 'lib/recipe-ideas/form-check.ts', 'components/recipe-ideas/AiMark.tsx', 'lib/db/client.ts', 'lib/recipe-ideas/new-recipe.ts']))
@@ -87,21 +88,37 @@ describe('AI recipes in a release', () => {
     // A photo counts as approved only in this function, and only the hook calls it.
     expect(using(/\bapproved:\s*true\b/)).toEqual(['components/ai/preparePhoto.ts'])
     expect(using(/\bapprovedPhoto\b/)).toEqual(['components/ai/preparePhoto.ts', 'hooks/useSendPhotos.ts'])
-    expect(importers('hooks/useSendPhotos.ts')).toEqual(['app/recipe/import-photo.tsx', 'components/ai/SendPhotoSheets.tsx', 'components/recipe-ideas/PhotoSource.tsx'])
+    expect(importers('hooks/useSendPhotos.ts')).toEqual(['app/event/import.tsx', 'app/recipe/import-photo.tsx', 'components/recipe-ideas/PhotoSource.tsx', 'hooks/useSendDocument.ts'])
     const hook = readFileSync(join(ROOT, 'hooks/useSendPhotos.ts'), 'utf8').replace(/\s+/g, ' ')
     const steps = [
-      "if (!given && !(await ask({ ask: 'consent', to }, signal))) return STOPPED",
+      "if (!given && !(await ask({ ask: 'consent', to, kind }, signal))) return STOPPED",
       "if (!(await ask({ ask: 'photos', to, task, photos: files }, signal))) return STOPPED",
       'if (!(await parent.request(pinTitle(files.length, !given), { consents: !given })) || signal.aborted) return STOPPED',
       'await approvedPhoto(file)',
-      "task === 'photo' ? await writer.readPhoto!(photos[0], signal) : await writer.readRecipe!(photos, signal)",
+      "task === 'recipe_photo' ? await writer.readRecipe!(photos, signal) : task === 'photo' ? await writer.readPhoto!(photos[0], signal) : await writer.readDocument!(photos[0], signal)",
     ]
     const places = steps.map((step) => hook.indexOf(step))
     expect(places).not.toContain(-1)
     expect(places).toEqual([...places].sort((a, b) => a - b))
     // One request, and no loop around it.
-    expect(hook.match(/writer\.read/g)).toHaveLength(2)
+    expect(hook.match(/writer\.read/g)).toHaveLength(3)
     expect(hook.match(/\baiGuard\.writer\(/g)).toHaveLength(1)
+  })
+
+  it('the text of a document is sent in one place, once, after a parent saw it, agreed and entered the PIN', () => {
+    expect(importers('hooks/useSendDocument.ts')).toEqual(['app/event/import.tsx'])
+    const hook = readFileSync(join(ROOT, 'hooks/useSendDocument.ts'), 'utf8').replace(/\s+/g, ' ')
+    const steps = [
+      "if (!given && !(await ask({ ask: 'consent', to, kind: 'documents' }, signal))) return STOPPED",
+      "if (!(await ask({ ask: 'text', to, payload, cut }, signal))) return STOPPED",
+      "if (!(await parent.request(`PIN to ${given ? '' : 'agree and '}send this text`, { consents: !given })) || signal.aborted) return STOPPED",
+      "if (!given) await giveAiConsent(d, to, new Date(), 'documents')",
+      "await aiGuard.writer(to, model.id).generateJson('document', payload, signal)",
+    ]
+    const places = steps.map((step) => hook.indexOf(step))
+    expect(places).not.toContain(-1)
+    expect(places).toEqual([...places].sort((a, b) => a - b))
+    expect(hook.match(/generateJson/g)).toHaveLength(1)
   })
 
   it('the names of the food rules for a provider come from one place, which leaves out the tags to skip', () => {

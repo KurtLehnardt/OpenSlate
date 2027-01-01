@@ -1,0 +1,109 @@
+at +0 s
+ Saturday, November 6
+ small: Next: 11:00 PM | Night shift | 11:00 PM to 3:00 AM -> skylite:///event/e1
+ medium: Next: 11:00 PM | Night shift | 11:00 PM to 3:00 AM +0
+ large: Next: 11:00 PM | Night shift | 11:00 PM to 3:00 AM +0
+  Tomorrow +0
+    1:30 AM | Feed the cat | 1:30 to 1:45 AM
+    11:00 AM | Brunch | 11:00 AM to 12:30 PM
+at +3600 s
+ Saturday, November 6
+ small: Now: Now | Night shift | until tomorrow, 3:00 AM -> skylite:///event/e1
+ medium: Now: Now | Night shift | until tomorrow, 3:00 AM +0
+ large: Now: Now | Night shift | until tomorrow, 3:00 AM +0
+  Tomorrow +0
+    1:30 AM | Feed the cat | 1:30 to 1:45 AM
+    11:00 AM | Brunch | 11:00 AM to 12:30 PM
+at +7200 s
+ Sunday, November 7 [As of Saturday]
+ small: Next: 1:30 AM | Feed the cat | 1:30 to 1:45 AM -> skylite:///event/e2
+ medium: Next: 1:30 AM | Feed the cat | 1:30 to 1:45 AM +0
+  * Now | Night shift | until 3:00 AM
+    11:00 AM | Brunch | 11:00 AM to 12:30 PM
+ large: Next: 1:30 AM | Feed the cat | 1:30 to 1:45 AM +0
+  * Now | Night shift | until 3:00 AM
+    11:00 AM | Brunch | 11:00 AM to 12:30 PM
+at +12600 s
+ Sunday, November 7 [As of Saturday]
+ small: Next: 11:00 AM | Brunch | 11:00 AM to 12:30 PM -> skylite:///event/e3
+ medium: Next: 11:00 AM | Brunch | 11:00 AM to 12:30 PM +0
+  * Now | Feed the cat | until 1:45 AM
+  * Now | Night shift | until 3:00 AM
+ large: Next: 11:00 AM | Brunch | 11:00 AM to 12:30 PM +0
+  * Now | Feed the cat | until 1:45 AM
+  * Now | Night shift | until 3:00 AM
+at +13500 s
+ Sunday, November 7 [As of Saturday]
+ small: Next: 11:00 AM | Brunch | 11:00 AM to 12:30 PM -> skylite:///event/e3
+ medium: Next: 11:00 AM | Brunch | 11:00 AM to 12:30 PM +0
+  * Now | Night shift | until 3:00 AM
+ large: Next: 11:00 AM | Brunch | 11:00 AM to 12:30 PM +0
+  * Now | Night shift | until 3:00 AM
+at +21600 s
+ Sunday, November 7 [As of Saturday]
+ small: Next: 11:00 AM | Brunch | 11:00 AM to 12:30 PM -> skylite:///event/e3
+ medium: Next: 11:00 AM | Brunch | 11:00 AM to 12:30 PM +0
+ large: Next: 11:00 AM | Brunch | 11:00 AM to 12:30 PM +0
+at +50400 s
+ Sunday, November 7 [As of Saturday]
+ small: Now: Now | Brunch | until 12:30 PM -> skylite:///event/e3
+ medium: Now: Now | Brunch | until 12:30 PM +0
+ large: Now: Now | Brunch | until 12:30 PM +0
+at +55800 s
+ Sunday, November 7 [As of Saturday]
+ small: (Nothing more today) -: - -> skylite:///calendar?day=2027-11-07
+ medium: (Nothing more today) +0
+ large: (Nothing more today) +0
+at +97200 s
+ Monday, November 8 [As of Saturday]
+ small: (Nothing planned today) -: - -> skylite:///calendar?day=2027-11-08
+ medium: (Nothing planned today) +0
+ large: (Nothing planned today) +0
+at +183600 s
+ Tuesday, November 9 [As of Saturday]
+ small: (Nothing planned today) -: - -> skylite:///calendar?day=2027-11-09
+ medium: (Nothing planned today) +0
+ large: (Nothing planned today) +0
+at +270000 s
+ Wednesday, November 10 [As of Saturday]
+ small: (Nothing planned today) -: - -> skylite:///calendar?day=2027-11-10
+ medium: (Nothing planned today) +0
+ large: (Nothing planned today) +0
+at +356400 s
+ Thursday, November 11 [As of Saturday]
+ small: (Nothing planned today) -: - -> skylite:///calendar?day=2027-11-11
+ medium: (Nothing planned today) +0
+ large: (Nothing planned today) +0
+at +442800 s
+ Friday, November 12 [As of Saturday]
+ small: (Nothing planned today) -: - -> skylite:///calendar?day=2027-11-12
+ medium: (Nothing planned today) +0
+ large: (Nothing planned today) +0
+at +529200 s
+ (Open OpenSlate to update)
+again: +86400 s
+at the end of the file: Open OpenSlate to update
+chores:
+at +0 s [As of 10:00 PM] -> skylite:///(tabs)/tasks?wall=1&from=today
+  S Sam: 0 of 1 -> skylite:///(tabs)/tasks?wall=1&member=m1&from=today
+  small 1 +0, medium 1 +0, large 1 +0
+at +7200 s [As of Saturday] -> skylite:///(tabs)/tasks?wall=1&from=today
+  S Sam: 0 of 1 -> skylite:///(tabs)/tasks?wall=1&member=m1&from=today
+  small 1 +0, medium 1 +0, large 1 +0
+at +97200 s [As of Saturday] -> skylite:///(tabs)/tasks?wall=1&from=today
+  S Sam: 0 of 1 -> skylite:///(tabs)/tasks?wall=1&member=m1&from=today
+  small 1 +0, medium 1 +0, large 1 +0
+at +183600 s [As of Saturday] -> skylite:///(tabs)/tasks?wall=1&from=today
+  S Sam: 0 of 1 -> skylite:///(tabs)/tasks?wall=1&member=m1&from=today
+  small 1 +0, medium 1 +0, large 1 +0
+at +270000 s [As of Saturday] -> skylite:///(tabs)/tasks?wall=1&from=today
+  S Sam: 0 of 1 -> skylite:///(tabs)/tasks?wall=1&member=m1&from=today
+  small 1 +0, medium 1 +0, large 1 +0
+at +356400 s [As of Saturday] -> skylite:///(tabs)/tasks?wall=1&from=today
+  S Sam: 0 of 1 -> skylite:///(tabs)/tasks?wall=1&member=m1&from=today
+  small 1 +0, medium 1 +0, large 1 +0
+at +442800 s [As of Saturday] -> skylite:///(tabs)/tasks?wall=1&from=today
+  S Sam: 0 of 1 -> skylite:///(tabs)/tasks?wall=1&member=m1&from=today
+  small 1 +0, medium 1 +0, large 1 +0
+at +529200 s (Open OpenSlate to update)
+again: +86400 s

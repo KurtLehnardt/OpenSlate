@@ -31,15 +31,35 @@ In scope:
 
 Non-goals (later, and optional):
 
-- Extraction with the user's AI key (the mode #183 describes), tasks and list items as import targets, the
-  provider abstraction, and the AI settings screen. This mode must not make a network request, and the
-  no-cloud-code guard stays as it is.
+- A network request in this mode. Reading with the user's AI key came later (#183, section 2.1).
 - The share extension (#185 other half: Mail, Files and Google Docs sharing into the app). The import screen
   accepts text, so the share handler can open it later; that wiring needs the share extension from #152.
 - Reading handwriting, month grids with events drawn in cells, and tables where a column holds the dates and
   another column the titles. See section 5.
 - Recurring events ("every Tuesday"). A line that says a thing repeats is skipped, never turned into a single event.
 - Languages and date formats other than US English (no "3 March", no "03.03.2026", no relative dates such as "tomorrow").
+
+### 2.1 Reading with the family's own AI key (#183)
+
+In a build with AI, when a parent has set up a provider (`docs/specs/recipe-ideas.md` 9 and 10), the screen also
+offers "Read the text with Claude" and "Read a photo with Claude". Without one it shows and sends nothing new.
+
+- **What goes out:** the text in the box, or one photo. A PDF is read on the device first, as in the other mode, and
+  its text goes through the box. So the file, its metadata and hidden pages stay here, it works with every provider,
+  and no new native module is needed. A scan has no text, so the screen suggests a photo. Not taken: the PDF block of
+  a provider (not every provider has one, and the whole file goes along) and rendering the pages to pictures (native code).
+- **Limits:** 20,000 characters, cut at the end of a line, and the sheet says so. One photo. 40 items in an answer,
+  100 characters for a title and a place.
+- **The order:** consent for documents (once), the sheet with this text or photo (every time), the PIN, one request.
+  `hooks/useSendDocument.ts` is the only way, and source tests keep it so.
+- **The answer** is read strictly (`lib/ai/extract-schema.ts`). An item that is not valid is dropped and counted.
+- **Dates:** the model copies a date as it is written, often without a year. `lib/ai/extract.ts` finds the real day with
+  `resolveDate` from today in the household's time zone, so the date of today is not sent. A weekday that does not
+  agree, or a day that does not exist, leaves the item out, and the review says why.
+- **The review:** events are the usual rows. Chores and list items are rows below them. Nothing is ticked at first,
+  because the words come from a stranger's document. A chore gets no stars. Undo takes back all three kinds.
+- **Instructions in a document** can only become suggestions: the answer has no field that could do anything else, and
+  nothing is saved that a person did not tick.
 
 ## 3. User stories
 
@@ -222,9 +242,9 @@ Run on a device with the native module present (a development or TestFlight buil
 
 ## 8. Deferred
 
-- AI-key extraction mode (#183) and the Import row under More (#184) that depends on AI being enabled.
+- The Import row under More (#184) that depends on AI being enabled.
 - Share-sheet entry (#185) and the Recipe versus Events switch.
-- Tasks and list items as import types.
+- Chores and list items found by the parser on the device. The AI service finds them (2.1).
 - Recurring events, relative dates, other date formats and languages.
 - Scanned PDFs (rendering pages to images and reading them with Vision).
 - Month-grid and table layouts using the box positions rather than lines.

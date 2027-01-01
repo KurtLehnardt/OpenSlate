@@ -24,8 +24,11 @@ export interface WidgetFileModule {
 export const SNAPSHOT_VERSION = 1
 /** The largest file that is written and read, in bytes of UTF-8 (ios/WidgetFile.swift, target/WidgetReader.swift). */
 export const SNAPSHOT_MAX_BYTES = 64 * 1024
-/** The name of the test widget (target/TestWidget.swift). iOS knows a widget by it. */
-export const TEST_WIDGET = 'OpenSlateTest'
+/** The names of "Next event" and "Today" (target/CalendarWidgets.swift). iOS knows a widget by its name. */
+export const NEXT_EVENT_WIDGET = 'OpenSlateNextEvent'
+export const TODAY_WIDGET = 'OpenSlateToday'
+/** The name of "Chores" (target/ChoreWidgets.swift). */
+export const CHORES_WIDGET = 'OpenSlateChores'
 
 /** Which widgets draw which part of the file, by the names that iOS knows them by. */
 export interface WidgetKinds {
@@ -34,8 +37,7 @@ export interface WidgetKinds {
   /** Those that show when the file was written. */
   everyWrite: string[]
 }
-/** Steps W4 and W5 add their widgets here, and W4 takes the test widget away. */
-export const WIDGET_KINDS: WidgetKinds = { calendar: [], chores: [], everyWrite: [TEST_WIDGET] }
+export const WIDGET_KINDS: WidgetKinds = { calendar: [NEXT_EVENT_WIDGET, TODAY_WIDGET], chores: [CHORES_WIDGET], everyWrite: [] }
 
 /** The native module, or null when this build does not contain it (Expo Go, Android, web, tests). */
 export function widgetFileModule(): WidgetFileModule | null {

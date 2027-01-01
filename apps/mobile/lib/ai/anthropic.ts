@@ -29,7 +29,7 @@ const ORIGIN = 'https://api.anthropic.com'
 const VERSION = '2026-10-21'
 
 /** The most tokens an answer may cost, thinking included. */
-export const MAX_TOKENS: Readonly<Record<Task | PhotoTask, number>> = { plan: 8000, recipe: 8000, photo: 4000, recipe_photo: 8000 }
+export const MAX_TOKENS: Readonly<Record<Task | PhotoTask, number>> = { plan: 8000, recipe: 8000, document: 8000, photo: 4000, recipe_photo: 8000, document_photo: 8000 }
 
 /** What a call needs. The guard gives it for one request only. */
 export interface AnthropicAccess extends Connection {

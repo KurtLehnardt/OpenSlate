@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react'
 import { Linking, StyleSheet, TouchableOpacity, View } from 'react-native'
 import { consentText, examplePreviews, type RequestPreview } from '../../lib/ai/consent'
 import { infoOf } from '../../lib/ai/providers'
-import type { Receiver } from '../../lib/ai/types'
+import type { ConsentKind, Receiver } from '../../lib/ai/types'
 import { logError } from '../../lib/logger'
 import { MIN_TAP_TARGET, useAppTheme, type Palette } from '../../theme'
 import { Text } from '../ui/Text'
@@ -12,6 +12,8 @@ interface AiConsentSheetProps {
   visible: boolean
   /** Who gets the requests. The text names it. */
   to: Receiver
+  /** What it is about: recipe data, or documents of the family. Each is agreed to on its own. */
+  kind?: ConsentKind
   /** "Agree" in the settings. "Agree and send" where a request follows at once. */
   agreeLabel?: string
   /** The requests that are about to be sent (`previewOf`). Without it, examples with made-up recipes are shown. */
@@ -28,13 +30,13 @@ interface AiConsentSheetProps {
 }
 
 /** What is sent to an AI provider, and the question whether to agree (docs/specs/recipe-ideas.md, 9.4). */
-export function AiConsentSheet({ visible, to, agreeLabel = 'Agree', previews, onAgree, onClose, onRefuse }: AiConsentSheetProps) {
+export function AiConsentSheet({ visible, to, kind = 'recipes', agreeLabel = 'Agree', previews, onAgree, onClose, onRefuse }: AiConsentSheetProps) {
   const { accent, colors } = useAppTheme()
   const styles = useMemo(() => makeStyles(colors), [colors])
-  const text = useMemo(() => consentText(to), [to])
+  const text = useMemo(() => consentText(to, kind), [to, kind])
   const { company, links } = infoOf(to)
   const [previewOpen, setPreviewOpen] = useState(false)
-  const shown = useMemo(() => (previewOpen ? (previews ?? examplePreviews(to)) : []), [previewOpen, previews, to])
+  const shown = useMemo(() => (previewOpen ? (previews ?? examplePreviews(to, kind)) : []), [previewOpen, previews, to, kind])
   useEffect(() => {
     if (visible) setPreviewOpen(false)
   }, [visible])
@@ -72,7 +74,7 @@ export function AiConsentSheet({ visible, to, agreeLabel = 'Agree', previews, on
       {previewOpen ? (
         <View>
           <Text style={styles.body}>
-            {previews ? 'This is the whole text of the request.' : 'This is the whole text of a request, with made-up recipes.'} The key, the name of the model
+            {previews ? 'This is the whole text of the request.' : `This is the whole text of a request, with ${kind === 'documents' ? 'a made-up document' : 'made-up recipes'}.`} The key, the name of the model
             and the form the answer must have are sent with it.
           </Text>
           {shown.map((p) => (

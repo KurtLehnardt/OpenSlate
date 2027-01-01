@@ -625,12 +625,14 @@ const namesHost = (text: string, hosts: readonly string[]) =>
   (text.toLowerCase().match(/[a-z0-9-]+(?:\.[a-z0-9-]+)+/g) ?? []).some((name) => hosts.some((h) => name === h || name.endsWith(`.${h}`)))
 /** The files outside lib/ai that may import it. */
 const AI_USERS = [
+  // Import events: turns an answer about a document into suggestions. It sends nothing itself.
+  'app/event/import.tsx',
   'app/settings/ai.tsx',
   'app/settings/labs.tsx',
   'components/ai/AiConsentSheet.tsx',
   'components/ai/OwnAddressField.tsx',
   'components/ai/ProviderPicker.tsx',
-  // What a parent sees before a photo is sent. It sends nothing itself.
+  // What a parent sees before a photo or the text of a document is sent. It sends nothing itself.
   'components/ai/SendPhotoSheets.tsx',
   AI_RUNTIME,
   // The smaller copy of a photo, without anything in the file but the picture.
@@ -643,16 +645,26 @@ const AI_USERS = [
   'components/recipe-ideas/NewRecipe.tsx',
   'hooks/useAiPlan.ts',
   'hooks/useAiSettingsRow.ts',
+  // The service that can be asked to read a document. It asks for nothing.
+  'hooks/useDocumentProvider.ts',
   // Only whether this build has AI (lib/ai/build.ts).
   'hooks/useIdeaFacts.ts',
   // "New recipe from these", from Apple's model on this device or the provider. It asks for the PIN before every request.
   'hooks/useNewRecipe.ts',
   // The service that can be asked to read a photo. It asks for nothing.
   'hooks/usePhotoProvider.ts',
+  // Types of the questions for a parent.
+  'hooks/useQuestion.ts',
   // Whether there is a provider to choose. It asks for nothing.
   'hooks/useRecipeProvider.ts',
+  // The one way for the text of a document (#183): it is shown and approved, with the PIN, before every request.
+  'hooks/useSendDocument.ts',
   // The one way for a photo: it is shown and approved, with the PIN, before every request.
   'hooks/useSendPhotos.ts',
+  // The type of the suggestions from a document.
+  'lib/event-import/extras.ts',
+  // The type of who reads a document.
+  'lib/event-import/service-words.ts',
   // Types of who writes.
   'lib/recipe-ideas/capabilities.ts',
   // The names of the providers and the fixed sentences.
@@ -678,6 +690,9 @@ const AI_IMPORTS = new Set([
   // The plan and the food rules, for meal-plan-ai.ts. Both are pure.
   '../meal-plan/review',
   '../recipe-ideas/food-check',
+  // The rules for dates of the event import and the check of a wall-clock time, for extract.ts. Both are pure.
+  '../event-import/dates',
+  '../wallclock',
   // Apple's model on this device: a native module without a network request.
   '../../modules/openslate-foundation-models',
 ])
@@ -841,7 +856,7 @@ describe('the AI allowance (own key, Labs)', () => {
       Object.keys(tree)
         .filter((f) => !f.startsWith('lib/ai/') && !isTestFile(f) && !f.includes('/testing/') && specsOf(tree[f]).some((s) => s.startsWith('.') && hit(resolveInTree(tree, f, s) ?? '')))
         .sort()
-    expect(usersOf((t) => t === AI_RUNTIME)).toEqual(['app/settings/ai.tsx', 'app/settings/labs.tsx', 'hooks/useAiPlan.ts', 'hooks/useNewRecipe.ts', 'hooks/useRecipeProvider.ts', 'hooks/useSendPhotos.ts'])
+    expect(usersOf((t) => t === AI_RUNTIME)).toEqual(['app/settings/ai.tsx', 'app/settings/labs.tsx', 'hooks/useAiPlan.ts', 'hooks/useNewRecipe.ts', 'hooks/useRecipeProvider.ts', 'hooks/useSendDocument.ts', 'hooks/useSendPhotos.ts'])
     expect(usersOf((t) => t.startsWith('lib/ai/'))).toEqual(AI_USERS)
   })
 
@@ -1594,7 +1609,7 @@ describe('the widgets have one source, the file of the app', () => {
   const reader = `${WIDGETS_DIR}/target/WidgetReader.swift`
 
   it('finds the Swift files of the extension and of the module', () => {
-    expect(Object.keys(swift)).toEqual(expect.arrayContaining([reader, `${WIDGETS_DIR}/target/TestWidget.swift`, `${WIDGETS_DIR}/ios/WidgetFile.swift`]))
+    expect(Object.keys(swift)).toEqual(expect.arrayContaining([reader, `${WIDGETS_DIR}/target/CalendarWidgets.swift`, `${WIDGETS_DIR}/ios/WidgetFile.swift`]))
   })
 
   it('passes on the clean tree', () => {

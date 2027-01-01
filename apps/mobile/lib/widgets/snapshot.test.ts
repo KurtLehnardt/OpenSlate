@@ -11,7 +11,7 @@ import { SNAPSHOT_MAX_BYTES, SNAPSHOT_VERSION } from '../../modules/openslate-wi
 import { routerCanRead } from '../incoming-link'
 import { withTodayState } from '../task-progress'
 import { addDaysTo, buildAgenda } from '../today/agenda'
-import { choreColumns } from '../today/chores'
+import { choreColumns, choreRows } from '../today/chores'
 import { toWallClock } from '../wallclock'
 import {
   AFTER_EVENTS,
@@ -379,7 +379,12 @@ function withinLimits({ snapshot, text }: ReturnType<typeof buildSnapshot>) {
   expect(JSON.parse(text)).toEqual(snapshot)
   expect(snapshot.states.every((x) => x.from < snapshot.until)).toBe(true)
   expect(snapshot.chores.every((x) => x.from < snapshot.until)).toBe(true)
+  expect(longestChoreStretch(snapshot)).toBeLessThanOrEqual(LONGEST_DAY_S)
 }
+
+/** The widget refuses chore days with a longer stretch between them, or before the end (target/WidgetReader.swift). */
+const LONGEST_DAY_S = 26 * 60 * 60
+const longestChoreStretch = ({ chores, until }: Snapshot) => Math.max(...chores.map((c, i) => (chores[i + 1]?.from ?? until) - c.from))
 
 describe('a household with more than fits', () => {
   it('is given fewer whole days, and nothing of those is left out', () => {
@@ -726,6 +731,34 @@ describe('the chores', () => {
   })
 })
 
+// Midnight can be a time that the clock leaves out or shows twice, and Troll moves its clock by two hours.
+it.each([
+  ['America/Havana', '2027-03-14'],
+  ['America/Havana', '2027-11-07'],
+  ['America/Santiago', '2027-04-04'],
+  ['America/Santiago', '2027-09-05'],
+  [NEW_YORK, '2027-11-07'],
+  ['Antarctica/Troll', '2027-10-31'],
+])('no chore day of a file built around the clock change of %s on %s is further from the next than the widget allows', (timezone, change) => {
+  for (let before = 0; before < 7; before++) {
+    for (const time of ['00:00', '15:40', '23:59']) {
+      const now = `${addDaysTo(change, -before)}T${time}`
+      expect(longestChoreStretch(build({ timezone, now })), now).toBeLessThanOrEqual(LONGEST_DAY_S)
+    }
+  }
+})
+
+// The chore widget draws these files (modules/openslate-widgets/fixtures/chores*.shown.txt has what it says of them).
+it.each(['chores', 'chores-many'])('the rows and counts of the fixture "%s" are those of the Today tile', (name) => {
+  const description = JSON.parse(readFileSync(join(FIXTURES, `${name}.input.json`), 'utf8')) as HouseholdDescription
+  const inputs = inputOf(description, routeForExternalEvent)
+  const today = description.now.slice(0, 10)
+  const tile = choreRows(choreColumns(inputs.tasks, inputs.members, description.timezone, today, new Date(inputs.now)))
+  const [day] = buildSnapshot(inputs).snapshot.chores
+  expect(day.rows.map((r) => [r.name, r.done, r.total])).toEqual(tile.shown.map((c) => [c.name, c.done, c.total]))
+  expect(day.more).toBe(tile.hidden.length)
+})
+
 // --- the shared fixtures ------------------------------------------------------------------------------------------
 
 describe('the fixtures that the widget reader also reads', () => {
@@ -734,7 +767,7 @@ describe('the fixtures that the widget reader also reads', () => {
     .map((f) => f.slice(0, -'.input.json'.length))
 
   it('are there', () => {
-    expect(names.sort()).toEqual(['all-day', 'clock-change', 'empty', 'partial-24h', 'usual'])
+    expect(names.sort()).toEqual(['all-day', 'chores', 'chores-many', 'clock-change', 'crowded', 'empty', 'partial-24h', 'usual'])
   })
 
   it.each(names)('%s', (name) => {

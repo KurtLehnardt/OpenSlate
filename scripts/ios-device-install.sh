@@ -38,8 +38,8 @@
 #                  "OpenSlate start test", which measures how fast the app
 #                  answers without a screen (modules/openslate-commands).
 #   OPENSLATE_WIDGETS  (optional) Set to 1 to add the Home Screen widgets
-#                  (docs/specs/widgets.md; so far one test widget without
-#                  household data). Default 0. THE FIRST SIGNED BUILD CHANGES
+#                  "Next event" and "Today" (docs/specs/widgets.md).
+#                  Default 0. THE FIRST SIGNED BUILD CHANGES
 #                  YOUR APPLE DEVELOPER ACCOUNT (section 3.3): it adds the App
 #                  Group group.<BUNDLE_ID> and the App ID <BUNDLE_ID>.widgets,
 #                  and turns on App Groups for the App ID <BUNDLE_ID>.
