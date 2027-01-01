@@ -154,6 +154,7 @@ private struct Sheet: View {
       ChoreScene(name: "chores: more people than rows", moment: chores("chores-many")),
       ChoreScene(name: "chores: all done", moment: done.map(ChoreMoment.day) ?? .nothing),
       ChoreScene(name: "chores: gallery sample", moment: .day(ChoreDay.sample)),
+      ChoreScene(name: "chores: one person", moment: .day(ChoreDay(note: "As of 3:40 PM", rows: Array(ChoreDay.sample.rows.prefix(1)), link: ""))),
     ]
     let fourth: [ChoreScene] = try [
       ChoreScene(name: "chores: the next day", moment: chores("chores", day: 1)),

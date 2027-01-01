@@ -73,7 +73,8 @@ private struct SmallChores: View {
       let list = day.list(option.rows)
       // A calm day has no row to make room for.
       VStack(alignment: .leading, spacing: 3) {
-        if option.heading { Heading(WidgetWords.chores) }
+        // The name of the widget stops growing early, so that it does not stand huge above small rows.
+        if option.heading { Heading(WidgetWords.chores).dynamicTypeSize(...DynamicTypeSize.accessibility1) }
         if let calm = day.calm {
           Text(calm).font(.headline).foregroundStyle(colors.text).fixedSize(horizontal: false, vertical: true)
         } else {
@@ -209,6 +210,8 @@ private struct PersonRow: View {
         stacked
       }
       stacked
+      // Where the largest text does not fit, a large one before a much smaller one.
+      stacked.dynamicTypeSize(...DynamicTypeSize.accessibility2)
       // The last one, taken also when it does not fit: the text stops growing.
       stacked.dynamicTypeSize(...DynamicTypeSize.xxxLarge)
     }

@@ -97,12 +97,12 @@ func day(_ from: Int = 1, rows: String = "[" + row + "]", more: Int = 0, text: S
     check("an index may be twice in a list", builtAt() == 5)
 
     // The chores are read for themselves: a fault in them is only the chore widget's (section 2.4).
-    func choreDays(_ value: String?) -> [WidgetReader.Chores]?? {
-      put(file(builtAt: 5, value.map { #""chores":"# + $0 + "," } ?? ""))
+    func choreDays(_ value: String?, until: Int = 100) -> [WidgetReader.Chores]?? {
+      put(file(builtAt: 5, value.map { #""chores":"# + $0 + "," } ?? "").replacingOccurrences(of: "2000000000", with: "\\(until)"))
       if case .snapshot(let snapshot) = reader.read() { return .some(snapshot.choreDays) }
       return nil
     }
-    func onlyChoresFail(_ value: String?) -> Bool { if case .some(.none) = choreDays(value) { return true } else { return false } }
+    func onlyChoresFail(_ value: String?, until: Int = 100) -> Bool { if case .some(.none) = choreDays(value, until: until) { return true } else { return false } }
     check("the chores are read", choreDays("[" + day() + "," + day(2) + "]")??.map(\\.from) == [1, 2])
     check("a day without rows says so", choreDays("[" + day(rows: "[]", text: #""No chores today""#) + "]")??.count == 1)
     check("a file without chores still has the calendar", onlyChoresFail(nil) && onlyChoresFail("null"))
@@ -122,6 +122,10 @@ func day(_ from: Int = 1, rows: String = "[" + row + "]", more: Int = 0, text: S
     ] {
       check("chores that cannot be: \\(name)", onlyChoresFail(value))
     }
+    // 93,600 seconds are 26 hours, the longest day that there is.
+    check("the longest day is no gap", choreDays("[" + day() + "," + day(93_601) + "]", until: 187_201)??.count == 2)
+    check("a day missing between two is refused", onlyChoresFail("[" + day() + "," + day(93_602) + "]", until: 93_700))
+    check("a day missing before the end is refused", onlyChoresFail("[" + day() + "]", until: 93_602))
     put(file(builtAt: 5, #""chores":["# + day() + "],", lists: #""allDay":[1],"running":[],"later":[]"#))
     check("good chores do not save a broken file", reader.read() == .nothing)
 
@@ -283,7 +287,7 @@ func chores() {
   let start = 1_000_000.0, hour = 3600.0
   // Written in the afternoon: the midnights are 8, 32, ... 152 hours later.
   let nights = [start] + (0..<6).map { start + (8 + 24 * Double($0)) * hour }
-  let until = start + 176 * hour, week = choreFile(nights, until: until)
+  let until = start + 152 * hour, week = choreFile(nights, until: until)
 
   let first = ChorePlan.of(week, now: start)
   check("an entry for each chore day and one for the end", notes(first) == ["0", "1", "2", "3", "4", "5", "6", "old"] && first.entries.map(\\.at) == nights + [until])
@@ -298,7 +302,7 @@ func chores() {
   check("no file: asks to open the app", notes(ChorePlan.of(.nothing, now: start)) == ["nothing"] && ChorePlan.of(.nothing, now: start).again == nil)
   check("a file without chores is no file for this widget", notes(ChorePlan.of(.snapshot(snapshot([start], until: until)), now: start)) == ["nothing"])
   check("not readable yet: again in an hour", notes(ChorePlan.of(.unreadable, now: start)) == ["hidden"] && ChorePlan.of(.unreadable, now: start).again == start + hour)
-  let many = ChorePlan.of(choreFile((0..<100).map { start + Double($0) * hour }, until: start + 200 * hour), now: start)
+  let many = ChorePlan.of(choreFile((0..<100).map { start + Double($0) * hour }, until: start + 100 * hour), now: start)
   check("at most 40 entries, whatever the file says", many.entries.count == 40 && notes(many).last == "old")
 
   let people = (1...7).map { person("P\\($0)", $0 == 1 ? 5 : 2, 5) }
@@ -416,7 +420,7 @@ describe.skipIf(!mac)(mac ? 'the file between app and widgets, on this Mac' : 't
       return execFileSync(bin, { encoding: 'utf8', timeout: 60_000 }).trim().split('\n')
     })
     expect(lines.filter((line) => !line.startsWith('ok '))).toEqual([])
-    expect(lines).toHaveLength(53)
+    expect(lines).toHaveLength(56)
   }, 120_000)
 })
 

@@ -379,7 +379,12 @@ function withinLimits({ snapshot, text }: ReturnType<typeof buildSnapshot>) {
   expect(JSON.parse(text)).toEqual(snapshot)
   expect(snapshot.states.every((x) => x.from < snapshot.until)).toBe(true)
   expect(snapshot.chores.every((x) => x.from < snapshot.until)).toBe(true)
+  expect(longestChoreStretch(snapshot)).toBeLessThanOrEqual(LONGEST_DAY_S)
 }
+
+/** The widget refuses chore days with a longer stretch between them, or before the end (target/WidgetReader.swift). */
+const LONGEST_DAY_S = 26 * 60 * 60
+const longestChoreStretch = ({ chores, until }: Snapshot) => Math.max(...chores.map((c, i) => (chores[i + 1]?.from ?? until) - c.from))
 
 describe('a household with more than fits', () => {
   it('is given fewer whole days, and nothing of those is left out', () => {
@@ -724,6 +729,23 @@ describe('the chores', () => {
     expect(s.chores[0].rows).toHaveLength(7)
     expect(s.chores[0].more).toBe(3)
   })
+})
+
+// Midnight can be a time that the clock leaves out or shows twice, and Troll moves its clock by two hours.
+it.each([
+  ['America/Havana', '2027-03-14'],
+  ['America/Havana', '2027-11-07'],
+  ['America/Santiago', '2027-04-04'],
+  ['America/Santiago', '2027-09-05'],
+  [NEW_YORK, '2027-11-07'],
+  ['Antarctica/Troll', '2027-10-31'],
+])('no chore day of a file built around the clock change of %s on %s is further from the next than the widget allows', (timezone, change) => {
+  for (let before = 0; before < 7; before++) {
+    for (const time of ['00:00', '15:40', '23:59']) {
+      const now = `${addDaysTo(change, -before)}T${time}`
+      expect(longestChoreStretch(build({ timezone, now })), now).toBeLessThanOrEqual(LONGEST_DAY_S)
+    }
+  }
 })
 
 // The chore widget draws these files (modules/openslate-widgets/fixtures/chores*.shown.txt has what it says of them).

@@ -23,7 +23,7 @@ struct WidgetReader {
 
     /// The chores of each day of the file. Nil when the file has none that can be used: only the chore widget is then
     /// without a file, and the calendar widgets go on (section 2.4).
-    var choreDays: [Chores]? { chores?.value.flatMap { Self.areWhole($0) ? $0 : nil } }
+    var choreDays: [Chores]? { chores?.value.flatMap { Self.areWhole($0, until: until) ? $0 : nil } }
 
     /// Nil for an index that the file does not have.
     func event(_ index: Int) -> Event? { events.indices.contains(index) ? events[index] : nil }
@@ -37,11 +37,16 @@ struct WidgetReader {
         }
     }
 
-    /// False for days that the builder cannot have written: none, out of order, one with neither a row nor the words for
-    /// that, or a count that cannot be.
-    static func areWhole(_ days: [Chores]) -> Bool {
-      !days.isEmpty
-        && zip(days, days.dropFirst()).allSatisfy { $0.from < $1.from }
+    /// No day is longer: a clock change makes 25 hours, and 26 in Antarctica/Troll.
+    static let longestDay: Double = 26 * 60 * 60
+
+    /// False for days that the builder cannot have written: none, out of order, with a day missing before the next one or
+    /// before `until`, one with neither a row nor the words for that, or a count that cannot be. With a day missing, the
+    /// counts of the day before would be shown as its own.
+    static func areWhole(_ days: [Chores], until: Double) -> Bool {
+      guard let last = days.last else { return false }
+      return until - last.from <= longestDay
+        && zip(days, days.dropFirst()).allSatisfy { $0.from < $1.from && $1.from - $0.from <= longestDay }
         && days.allSatisfy { day in
           day.more >= 0 && (!day.rows.isEmpty || day.text != nil)
             && day.rows.allSatisfy { $0.total > 0 && $0.done >= 0 && $0.done <= $0.total }
