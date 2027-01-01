@@ -9,7 +9,7 @@ vi.mock('expo-secure-store', () => ({}))
 const { createAiGuard } = await import('./guard')
 const { AI_TIMEOUT_MS } = await import('./deadline')
 const { promptFor } = await import('./payload')
-const { CARD_ANSWER, FOODS_ANSWER, PHOTO, PLAN, PLAN_ANSWER, RECIPE, RECIPE_ANSWER, SERVICES, fakeFetch, http, openGate } = await import('./testing/fakes')
+const { CARD_ANSWER, FLYER, FLYER_ANSWER, FLYER_ITEMS, FOODS_ANSWER, PHOTO, PLAN, PLAN_ANSWER, RECIPE, RECIPE_ANSWER, SERVICES, fakeFetch, http, openGate } = await import('./testing/fakes')
 const { TAGGED, base64Of } = await import('../testing/jpegs')
 import type { AiErrorCode } from './errors'
 import { providerOf, type AiResponse, type PlanPayload } from './types'
@@ -65,6 +65,20 @@ describe.each(SERVICES)('$name', (service) => {
       expect(sent).toHaveLength(1)
     })
 
+    it('a document as its text or as one approved photo, and the answer is read strictly', async () => {
+      const { writer, sent } = open(service.answer(FLYER_ANSWER))
+      expect(await writer.generateJson('document', FLYER, live())).toMatchObject({ ok: true, value: FLYER_ITEMS, usage: USED })
+      const prompt = promptFor('document', FLYER, providerOf(to))
+      expect(service.texts(sent[0].init.body!)).toEqual([prompt.system, prompt.user])
+      expect(await writer.readDocument!({ ...PHOTO, approved: false }, live())).toMatchObject({ code: 'photo_not_sendable' })
+      expect(sent).toHaveLength(1)
+      expect(await writer.readDocument!(PHOTO, live())).toMatchObject({ ok: true, value: FLYER_ITEMS })
+      expect(sent[1].init.body!.split(PHOTO.jpegBase64)).toHaveLength(2)
+      const wrong = open(service.answer({ items: FLYER_ANSWER.items, note: 'x' }))
+      expect(await wrong.writer.generateJson('document', FLYER, live())).toMatchObject({ ok: false, code: 'invalid_answer' })
+      expect(wrong.sent).toHaveLength(1)
+    })
+
     it('all pages of a recipe in one request, and none when one page may not go', async () => {
       const { writer, sent } = open(service.answer(CARD_ANSWER))
       const tagged = { ...PHOTO, jpegBase64: base64Of(TAGGED) }
@@ -95,6 +109,7 @@ describe.each(SERVICES)('$name', (service) => {
       for (const bad of [{}, { ...PLAN, fill: [{ weekday: '2026-12-28', meal: 'dinner' }] }]) {
         expect(await writer.generateJson('plan', bad as unknown as PlanPayload, live())).toMatchObject({ code: 'not_prepared' })
       }
+      for (const text of ['', ' \n ', 'word\n'.repeat(5000)]) expect(await writer.generateJson('document', { text }, live())).toMatchObject({ code: 'not_prepared' })
       expect(sent).toHaveLength(0)
     })
   })

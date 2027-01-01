@@ -8,12 +8,14 @@
  * https://platform.claude.com/docs/en/build-with-claude/structured-outputs/schema-rules
  *
  * An answer is used only when it is exactly valid. Nothing is repaired: no cut-off JSON is completed,
- * no missing field is filled in and no extra field is dropped. (`readFoods` leaves out a name that is too long.) The one thing that is evened out is the
+ * no missing field is filled in and no extra field is dropped. (`readFoods` leaves out a name that is too long, and extract-schema.ts an item that is not valid.) The one thing that is evened out is the
  * capitalization of the fixed words, because models up to Claude 5.5 may change it and the
  * documentation says to compare without it.
  * https://platform.claude.com/docs/en/build-with-claude/structured-outputs/earlier-models
  */
 import { PLAN_SLOTS } from '@skylite/shared'
+import { DOCUMENT_SCHEMA, readDocumentItems } from './extract-schema'
+import { INVISIBLE, exact, json, list, object, text, word, words, type Reader } from './schema-parts'
 import { WEEKDAYS, type PhotoAnswers, type PhotoFoods, type PhotoRecipe, type PhotoTask, type PlanAnswer, type PlanPayload, type RecipeAnswer, type Task, type Tasks } from './types'
 
 export const MAX_ALIASES = 60
@@ -32,22 +34,6 @@ export const MAX_FOOD_CHARS = 60
 export const MAX_COPIED_LINES = 100
 export const MAX_COPIED_CHARS = 1000
 
-/**
- * Characters that show nothing: format characters (soft hyphen, zero width space, joiners, direction marks, tags),
- * variation selectors and fillers. They are deleted, not replaced by a space, so a soft hyphen in "peanut" leaves "peanut".
- */
-export const INVISIBLE = /[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu
-
-const text = { type: 'string' } as const
-const words = (values: readonly string[]) => ({ type: 'string', enum: [...values] })
-const list = (items: object) => ({ type: 'array', items })
-const object = (properties: Record<string, object>) => ({
-  type: 'object',
-  properties,
-  required: Object.keys(properties),
-  additionalProperties: false,
-})
-
 export const SCHEMAS: Readonly<Record<Task | PhotoTask, object>> = {
   plan: object({
     choices: list(object({ weekday: words(WEEKDAYS), meal: words(PLAN_SLOTS), recipe: words(ALIASES) })),
@@ -55,21 +41,8 @@ export const SCHEMAS: Readonly<Record<Task | PhotoTask, object>> = {
   recipe: object({ title: text, description: text, ingredients: list(text), steps: list(text) }),
   photo: object({ foods: list(text), maybe: list(text) }),
   recipe_photo: object({ title: text, description: text, ingredients: list(text), steps: list(text) }),
-}
-
-type Reader<T> = (v: unknown) => T | undefined
-
-/** The object when it has exactly these keys, otherwise undefined. */
-function exact(v: unknown, keys: readonly string[]): Record<string, unknown> | undefined {
-  if (typeof v !== 'object' || v === null || Array.isArray(v)) return undefined
-  const own = Object.keys(v)
-  return own.length === keys.length && keys.every((k) => own.includes(k)) ? (v as Record<string, unknown>) : undefined
-}
-
-function word<T extends string>(v: unknown, allowed: readonly T[]): T | undefined {
-  if (typeof v !== 'string') return undefined
-  const lower = v.toLowerCase()
-  return allowed.find((a) => a === lower)
+  document: DOCUMENT_SCHEMA,
+  document_photo: DOCUMENT_SCHEMA,
 }
 
 /** Text that is not blank, not too long and has no control characters. */
@@ -118,25 +91,18 @@ function isOneRecipeOnly({ choices }: PlanAnswer, { recipes }: PlanPayload): boo
   return choices.length >= MIN_FOR_VARIETY && recipes.length >= choices.length && new Set(choices.map((c) => c.recipe)).size === 1
 }
 
-const READERS: { [K in Task]: (v: unknown, input: Tasks[K]['input']) => Tasks[K]['answer'] | undefined } = {
-  plan: (v, input) => {
-    const plan = readPlan(v)
+const READERS: { [K in Task]: (raw: string, input: Tasks[K]['input']) => Tasks[K]['answer'] | undefined } = {
+  plan: (raw, input) => {
+    const plan = readPlan(json(raw))
     return plan && !isOneRecipeOnly(plan, input) ? plan : undefined
   },
-  recipe: readRecipe,
-}
-
-function json(raw: string): unknown {
-  try {
-    return JSON.parse(raw) as unknown
-  } catch {
-    return undefined
-  }
+  recipe: (raw) => readRecipe(json(raw)),
+  document: readDocumentItems,
 }
 
 /** The answer to a task, or undefined when it is not exactly valid. `input` is what was asked. */
 export function readAnswer<K extends Task>(task: K, raw: string, input: Tasks[K]['input']): Tasks[K]['answer'] | undefined {
-  return READERS[task](json(raw), input)
+  return READERS[task](raw, input)
 }
 
 /** A name without what nobody sees. It is empty when nothing is left, or when it is too long for the name of a food. */
@@ -181,4 +147,8 @@ export function readPhotoRecipe(raw: string): PhotoRecipe | undefined {
 }
 
 /** How the answer about a photo is read. */
-export const PHOTO_READERS: { readonly [K in PhotoTask]: (raw: string) => PhotoAnswers[K] | undefined } = { photo: readFoods, recipe_photo: readPhotoRecipe }
+export const PHOTO_READERS: { readonly [K in PhotoTask]: (raw: string) => PhotoAnswers[K] | undefined } = {
+  photo: readFoods,
+  recipe_photo: readPhotoRecipe,
+  document_photo: readDocumentItems,
+}

@@ -92,10 +92,36 @@ export interface RecipeAnswer {
   steps: string[]
 }
 
+/** The text of a document: pasted, or read from a PDF on the device. Built by buildDocumentPayload in payload.ts. */
+export interface DocumentPayload {
+  text: string
+}
+
+/** One thing in a document, as the model wrote it: dates and times as they stand there, null when they do not. */
+export interface DocumentItem {
+  type: 'event' | 'task' | 'list_item'
+  title: string
+  /** YYYY-MM-DD, or MM-DD when no year is written. */
+  date: string | null
+  weekday: Weekday | null
+  endDate: string | null
+  /** HH:mm, 24 hours. */
+  startTime: string | null
+  endTime: string | null
+  place: string | null
+}
+
+export interface DocumentItems {
+  items: DocumentItem[]
+  /** How many were left out, because they were not valid or too many. */
+  dropped: number
+}
+
 /** Each task with what goes in and what comes out. */
 export interface Tasks {
   plan: { input: PlanPayload; answer: PlanAnswer }
   recipe: { input: RecipePayload; answer: RecipeAnswer }
+  document: { input: DocumentPayload; answer: DocumentItems }
 }
 export type Task = keyof Tasks
 
@@ -121,8 +147,14 @@ export interface PhotoAnswers {
   photo: PhotoFoods
   /** The recipe in the photos of its pages. */
   recipe_photo: PhotoRecipe
+  /** What a family has to do or buy, and when, in one photo of a flyer, an invitation or a schedule. */
+  document_photo: DocumentItems
 }
 export type PhotoTask = keyof PhotoAnswers
+
+/** What a parent agrees to on its own: recipe data, and documents of the family (lib/ai/consent.ts). */
+export type ConsentKind = 'recipes' | 'documents'
+export const consentFor = (task: Task | PhotoTask): ConsentKind => (task === 'document' || task === 'document_photo' ? 'documents' : 'recipes')
 
 /**
  * A photo ready to be sent: a new, smaller JPEG that holds the picture and nothing else (components/ai/preparePhoto.ts).
@@ -144,6 +176,8 @@ export interface RecipeWriter {
   readPhoto?(photo: PreparedPhoto, signal: AbortSignal): Promise<Result<PhotoFoods>>
   /** The recipe in these photos, which are its pages in order. All of them go into one request. */
   readRecipe?(photos: readonly PreparedPhoto[], signal: AbortSignal): Promise<Result<PhotoRecipe>>
+  /** The events, chores and list items in one photo of a document. */
+  readDocument?(photo: PreparedPhoto, signal: AbortSignal): Promise<Result<DocumentItems>>
 }
 
 /** What a list of models says about photos. Most lists of the OpenAI format say nothing. */

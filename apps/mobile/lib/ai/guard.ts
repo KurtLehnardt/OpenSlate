@@ -21,19 +21,32 @@ import { startDeadline, type Deadline } from './deadline'
 import { fail } from './errors'
 import type { AiKeyReader } from './keys'
 import { openAiJson, openAiModels, openAiPhotos } from './openai-compatible'
-import { isModelName, originOf, providerOf, type AiFetch, type AnswerForm, type ModelInfo, type PhotoTask, type PreparedPhoto, type ProviderId, type Receiver, type RecipeWriter, type Result, type Task, type Tasks, type Usage } from './types'
+import { isModelName, originOf, providerOf, consentFor, type AiFetch, type AnswerForm, type ConsentKind, type ModelInfo, type PhotoTask, type PreparedPhoto, type ProviderId, type Receiver, type RecipeWriter, type Result, type Task, type Tasks, type Usage } from './types'
 
 /** The version of the consent text. Raise it whenever the text or what is sent changes: everybody is asked again. */
 export const CONSENT_VERSION = 2
+/** The same for the text about documents of the family. It is agreed to on its own, so a change of one asks nobody again for the other. */
+export const DOCUMENT_CONSENT_VERSION = 1
 
 export interface AiConsent {
   provider: ProviderId
-  /** The CONSENT_VERSION that was shown. */
+  /** The CONSENT_VERSION that was shown. 0 when a parent agreed only to the text about documents. */
   version: number
   /** When a parent agreed, ISO 8601. */
   at: string
   /** For an own address: its scheme, host and port. The consent counts for no other one. */
   origin?: string
+  /** The consent for documents, with its own version of the text. It counts for the same receiver. */
+  documents?: { version: number; at: string }
+}
+
+/** The version of the text of this kind that a parent agreed to, and the one that is needed. */
+const versionsOf = (consent: AiConsent, kind: ConsentKind) => (kind === 'documents' ? [consent.documents?.version, DOCUMENT_CONSENT_VERSION] : [consent.version, CONSENT_VERSION])
+/** Whether a parent agreed to the present text of this kind for this receiver. */
+export function isAgreed(consent: AiConsent | null, to: Receiver, kind: ConsentKind): boolean {
+  if (!consent || !isConsentFor(consent, to)) return false
+  const [given, needed] = versionsOf(consent, kind)
+  return given === needed
 }
 
 /** Whether this consent is for this receiver. Without its version, which `consentState` tells apart. */
@@ -66,7 +79,7 @@ export interface AiGuardDeps {
 
 export interface AiGuard {
   /** Why no request could be sent now, or null when one could. For the screens. */
-  closedReason(to: Receiver): Promise<ClosedReason | null>
+  closedReason(to: Receiver, kind?: ConsentKind): Promise<ClosedReason | null>
   writer(to: Receiver, model: string): RecipeWriter
   /** The models the saved key can use. Free of charge, so it is also the test of a key and of an address. */
   listModels(to: Receiver, signal: AbortSignal): Promise<Result<ModelInfo[]>>
@@ -78,9 +91,9 @@ export interface AiGuard {
 let running: AbortController | null = null
 
 /** Why the switch and the consent do not allow a request, or null when they do. */
-function closedBy(gate: AiGate, to: Receiver): ClosedReason | null {
+function closedBy(gate: AiGate, to: Receiver, kind: ConsentKind): ClosedReason | null {
   if (gate.labsOn !== true) return 'labs_off'
-  if (gate.consent?.version !== CONSENT_VERSION || !isConsentFor(gate.consent, to)) return 'no_consent'
+  if (!isAgreed(gate.consent, to, kind)) return 'no_consent'
   // The settings have another address by now, or none.
   const now = gate.own?.address
   return typeof to !== 'string' && (now?.base !== to.base || now.origin !== to.origin) ? 'no_consent' : null
@@ -115,11 +128,11 @@ const isModelOf = (to: Receiver, model: string) => (to === 'anthropic' ? isModel
 
 export function createAiGuard({ fetchImpl, keys, readGate = async () => CLOSED_GATE, watchGate = () => () => undefined, onUsed, onFormRefused }: AiGuardDeps): AiGuard {
   /** The key when everything is open, otherwise the reason. The gate is read last, so it is the newest. */
-  async function open(to: Receiver): Promise<Open | { closed: ClosedReason }> {
+  async function open(to: Receiver, kind: ConsentKind): Promise<Open | { closed: ClosedReason }> {
     try {
       const key = (await keys.read(to)) || null
       const gate = await readGate()
-      const closed = closedBy(gate, to)
+      const closed = closedBy(gate, to, kind)
       if (closed) return { closed }
       return key || providerOf(to) === 'compatible' ? { key, own: gate.own } : { closed: 'no_key' }
     } catch {
@@ -128,7 +141,7 @@ export function createAiGuard({ fetchImpl, keys, readGate = async () => CLOSED_G
   }
 
   /** Every request goes through here. A second one is refused, not queued, and nothing is ever sent twice. */
-  async function run<T>(to: Receiver, cancel: AbortSignal, costs: boolean, call: (access: Access) => Promise<Result<T>>): Promise<Result<T>> {
+  async function run<T>(to: Receiver, kind: ConsentKind, cancel: AbortSignal, costs: boolean, call: (access: Access) => Promise<Result<T>>): Promise<Result<T>> {
     if (cancel.aborted) return fail('cancelled')
     if (running) return fail('busy')
     const stopper = new AbortController()
@@ -143,10 +156,10 @@ export function createAiGuard({ fetchImpl, keys, readGate = async () => CLOSED_G
     try {
       unwatch = watchGate(() => {
         // A gate that cannot be read is closed, here as everywhere.
-        readGate().then((gate) => closedBy(gate, to) && stop(), stop)
+        readGate().then((gate) => closedBy(gate, to, kind) && stop(), stop)
       })
       // A read that never ends must not keep the app busy, and one that ends too late must not send anything.
-      const opened = await deadline.race(open(to)).catch(() => null)
+      const opened = await deadline.race(open(to, kind)).catch(() => null)
       if (!opened) result = fail(deadline.over() === 'cancelled' ? 'cancelled' : 'storage_not_ready')
       else if ('closed' in opened) result = fail(opened.closed === 'storage_not_ready' ? 'storage_not_ready' : 'not_allowed')
       else {
@@ -170,10 +183,10 @@ export function createAiGuard({ fetchImpl, keys, readGate = async () => CLOSED_G
   }
 
   return {
-    async closedReason(to) {
+    async closedReason(to, kind = 'recipes') {
       const deadline = startDeadline(new AbortController().signal)
       try {
-        const opened = await deadline.race(open(to))
+        const opened = await deadline.race(open(to, kind))
         return 'closed' in opened ? opened.closed : null
       } catch {
         return 'storage_not_ready'
@@ -182,20 +195,21 @@ export function createAiGuard({ fetchImpl, keys, readGate = async () => CLOSED_G
       }
     },
     writer(to, model) {
-      const withModel = async <T>(signal: AbortSignal, call: (access: Access) => Promise<Result<T>>): Promise<Result<T>> => {
+      const withModel = async <T>(task: Task | PhotoTask, signal: AbortSignal, call: (access: Access) => Promise<Result<T>>): Promise<Result<T>> => {
         if (!isModelOf(to, model)) return fail('rejected')
-        const result = await run(to, signal, true, call)
+        const result = await run(to, consentFor(task), signal, true, call)
         if (!result.ok && result.code === 'form_refused' && typeof to !== 'string') void onFormRefused?.(to, model).catch(() => undefined)
         return result
       }
       return {
         id: providerOf(to),
-        generateJson: (task, input, signal) => withModel(signal, (access) => CALLS.json(to, access, model, task, input)),
-        readPhoto: (photo, signal) => withModel(signal, (access) => CALLS.photos(to, access, model, 'photo', [photo])),
-        readRecipe: (photos, signal) => withModel(signal, (access) => CALLS.photos(to, access, model, 'recipe_photo', photos)),
+        generateJson: (task, input, signal) => withModel(task, signal, (access) => CALLS.json(to, access, model, task, input)),
+        readPhoto: (photo, signal) => withModel('photo', signal, (access) => CALLS.photos(to, access, model, 'photo', [photo])),
+        readRecipe: (photos, signal) => withModel('recipe_photo', signal, (access) => CALLS.photos(to, access, model, 'recipe_photo', photos)),
+        readDocument: (photo, signal) => withModel('document_photo', signal, (access) => CALLS.photos(to, access, model, 'document_photo', [photo])),
       }
     },
-    listModels: (to, signal) => run(to, signal, false, (access) => CALLS.models(to, access)),
+    listModels: (to, signal) => run(to, 'recipes', signal, false, (access) => CALLS.models(to, access)),
     stop: () => running?.abort(),
   }
 }

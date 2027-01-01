@@ -1,7 +1,7 @@
 /** Where the AI settings are shown and what they say, as plain functions (docs/specs/recipe-ideas.md, 5.7). */
 import { aiInThisBuild } from './build'
-import { CONSENT_VERSION, isConsentFor, type AiConsent } from './guard'
-import type { ModelInfo, Receiver, Result } from './types'
+import { isAgreed, type AiConsent } from './guard'
+import type { ConsentKind, ModelInfo, Receiver, Result } from './types'
 
 /** The key is in the iOS Keychain with a this-device-only setting, so AI is offered on iOS only, like Kroger. */
 export const aiSupported = (os: string): boolean => os === 'ios'
@@ -23,9 +23,9 @@ export const aiSections = (input: { labsOn: boolean }): 'full' | 'remove_only' =
 /** `outdated`: a parent agreed, but to an earlier text, another provider or another address, so the guard is closed. */
 export type ConsentState = 'given' | 'outdated' | 'none'
 
-export function consentState(consent: AiConsent | null, to: Receiver | null): ConsentState {
-  if (!consent) return 'none'
-  return to !== null && isConsentFor(consent, to) && consent.version === CONSENT_VERSION ? 'given' : 'outdated'
+export function consentState(consent: AiConsent | null, to: Receiver | null, kind: ConsentKind = 'recipes'): ConsentState {
+  if (!consent || (kind === 'documents' ? !consent.documents : consent.version === 0)) return 'none'
+  return to !== null && isAgreed(consent, to, kind) ? 'given' : 'outdated'
 }
 
 /** A computer at home often has no key, and a company always wants one. The guard decides the same (guard.ts). */

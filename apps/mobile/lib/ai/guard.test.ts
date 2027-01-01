@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('expo-secure-store', () => ({}))
-const { CLOSED_GATE, CONSENT_VERSION, createAiGuard } = await import('./guard')
-const { HOME, OWN, PHOTO, PLAN, PLAN_ANSWER, RECIPE, SERVICES, addressOf, fakeFetch, http, openAiError, openGate } = await import('./testing/fakes')
+const { CLOSED_GATE, CONSENT_VERSION, DOCUMENT_CONSENT_VERSION, createAiGuard } = await import('./guard')
+const { FLYER, HOME, OWN, PHOTO, PLAN, PLAN_ANSWER, RECIPE, SERVICES, addressOf, fakeFetch, http, openAiError, openGate } = await import('./testing/fakes')
 import type { AiGate, AiGuard, AiGuardDeps } from './guard'
 import { providerOf } from './types'
 import type { AiResponse, Receiver, Result } from './types'
@@ -25,6 +25,8 @@ describe.each(SERVICES)('$name', (service) => {
   const REQUESTS: Record<string, (g: AiGuard, s?: AbortSignal) => Promise<Result<unknown>>> = {
     'writer.generateJson plan': (g, s = live()) => g.writer(to, MODEL).generateJson('plan', PLAN, s),
     'writer.generateJson recipe': (g, s = live()) => g.writer(to, MODEL).generateJson('recipe', RECIPE, s),
+    'writer.generateJson document': (g, s = live()) => g.writer(to, MODEL).generateJson('document', FLYER, s),
+    'writer.readDocument': (g, s = live()) => g.writer(to, MODEL).readDocument!(PHOTO, s),
     'writer.readPhoto': (g, s = live()) => g.writer(to, MODEL).readPhoto!(PHOTO, s),
     'writer.readRecipe': (g, s = live()) => g.writer(to, MODEL).readRecipe!([PHOTO, PHOTO], s),
     listModels: (g, s = live()) => g.listModels(to, s),
@@ -32,6 +34,8 @@ describe.each(SERVICES)('$name', (service) => {
   const requests = Object.entries(REQUESTS)
 
   const consent = OPEN.consent!
+  /** The consent of another version of both texts. */
+  const versions = (by: number) => ({ ...consent, version: CONSENT_VERSION + by, documents: { version: DOCUMENT_CONSENT_VERSION + by, at: consent.at } })
   const CLOSED: Array<[string, Partial<AiGuardDeps>]> = [
     ['nobody says anything about the switch and the consent', { readGate: undefined }],
     ['the gate is the closed one', { readGate: async () => CLOSED_GATE }],
@@ -39,8 +43,8 @@ describe.each(SERVICES)('$name', (service) => {
     ['the Labs switch is only truthy', { readGate: async () => ({ ...OPEN, labsOn: '1' }) as unknown as AiGate }],
     ['there is no consent', { readGate: async () => ({ ...OPEN, consent: null }) }],
     ['the consent is for another provider', { readGate: async () => ({ ...OPEN, consent: { ...consent, provider: providerOf(to) === 'openai' ? 'anthropic' : 'openai' } }) as unknown as AiGate }],
-    ['the consent is for an older text', { readGate: async () => ({ ...OPEN, consent: { ...consent, version: CONSENT_VERSION - 1 } }) }],
-    ['the consent is for a newer text than this app has', { readGate: async () => ({ ...OPEN, consent: { ...consent, version: CONSENT_VERSION + 1 } }) }],
+    ['the consent is for an older text', { readGate: async () => ({ ...OPEN, consent: versions(-1) }) }],
+    ['the consent is for a newer text than this app has', { readGate: async () => ({ ...OPEN, consent: versions(1) }) }],
     ['the consent is for an address', { readGate: async () => ({ ...OPEN, consent: { ...consent, origin: 'https://other.example' } }) }],
     ...(KEY === null || typeof to !== 'string'
       ? []
@@ -54,7 +58,7 @@ describe.each(SERVICES)('$name', (service) => {
     it('has no request that is not in this test', () => {
       const { guard } = setup()
       expect(Object.keys(guard).sort()).toEqual(['closedReason', 'listModels', 'stop', 'writer'])
-      expect(Object.keys(guard.writer(to, MODEL)).sort()).toEqual(['generateJson', 'id', 'readPhoto', 'readRecipe'])
+      expect(Object.keys(guard.writer(to, MODEL)).sort()).toEqual(['generateJson', 'id', 'readDocument', 'readPhoto', 'readRecipe'])
     })
 
     describe.each(requests)('%s', (_name, request) => {
@@ -86,6 +90,20 @@ describe.each(SERVICES)('$name', (service) => {
         expect(await request(guard, c.signal)).toMatchObject({ code: 'cancelled' })
         expect(sent).toHaveLength(0)
       })
+    })
+
+    it('wants the consent for documents for documents, and the one for recipes for everything else', async () => {
+      const { documents, ...recipesOnly } = consent
+      for (const [name, request] of requests) {
+        const ofDocuments = name.toLowerCase().includes('document')
+        const withRecipes = setup({ readGate: async () => ({ ...OPEN, consent: recipesOnly }) })
+        const withDocuments = setup({ readGate: async () => ({ ...OPEN, consent: { ...consent, version: 0, documents } }) })
+        await request(withRecipes.guard)
+        await request(withDocuments.guard)
+        expect([name, withRecipes.sent.length, withDocuments.sent.length]).toEqual([name, ofDocuments ? 0 : 1, ofDocuments ? 1 : 0])
+      }
+      const { guard } = setup({ readGate: async () => ({ ...OPEN, consent: recipesOnly }) })
+      expect([await guard.closedReason(to), await guard.closedReason(to, 'documents')]).toEqual([null, 'no_consent'])
     })
 
     it('reads the switch, the consent and the key again for every request', async () => {

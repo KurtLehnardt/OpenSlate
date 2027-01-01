@@ -5,7 +5,7 @@ import { openNodeDriver } from '../db/testing/node-driver'
 vi.mock('expo-secure-store', () => ({ getItemAsync: async () => null, deleteItemAsync: async () => undefined }))
 const { KV_KEYS, kvGet, kvSet } = await import('../db/kv')
 const { BACKUP_KV_KEYS, eraseAll } = await import('../db/backup')
-const { CONSENT_VERSION } = await import('./guard')
+const { CONSENT_VERSION, DOCUMENT_CONSENT_VERSION } = await import('./guard')
 const { HOME, OWN, addressOf } = await import('./testing/fakes')
 const s = await import('./settings')
 
@@ -31,6 +31,29 @@ describe('the gate', () => {
     await s.setAiLabs(d, false)
     expect(await s.isAiLabsOn(d)).toBe(false)
     expect(await kvGet(d, KV_KEYS.aiLabs)).toBeNull()
+  })
+
+  it('keeps the consent for documents beside the one for recipes, for the same receiver only', async () => {
+    const at = NOW.toISOString()
+    const documents = { version: DOCUMENT_CONSENT_VERSION, at }
+    await s.giveAiConsent(d, 'anthropic', NOW, 'documents')
+    expect(await s.readAiConsent(d)).toEqual({ provider: 'anthropic', version: 0, at, documents })
+    await s.giveAiConsent(d, 'anthropic', NOW)
+    expect(await s.readAiConsent(d)).toEqual({ provider: 'anthropic', version: CONSENT_VERSION, at, documents })
+    await s.giveAiConsent(d, 'anthropic', NOW, 'documents')
+    expect(await s.readAiConsent(d)).toEqual({ provider: 'anthropic', version: CONSENT_VERSION, at, documents })
+    await s.giveAiConsent(d, 'openai', NOW)
+    expect(await s.readAiConsent(d)).toEqual({ provider: 'openai', version: CONSENT_VERSION, at })
+    await s.giveAiConsent(d, 'openai', NOW, 'documents')
+    await s.withdrawAiConsent(d)
+    expect(await s.readAiConsent(d)).toBeNull()
+  })
+
+  it('does not take a damaged consent for documents', async () => {
+    for (const documents of ['yes', null, { version: '1', at: 'x' }, { version: 1 }]) {
+      await kvSet(d, KV_KEYS.aiConsent, JSON.stringify({ provider: 'anthropic', version: CONSENT_VERSION, at: 'x', documents }))
+      expect(await s.readAiConsent(d)).toEqual({ provider: 'anthropic', version: CONSENT_VERSION, at: 'x' })
+    }
   })
 
   it('stays closed in a build without AI, although the switch is stored as on and a parent agreed', async () => {

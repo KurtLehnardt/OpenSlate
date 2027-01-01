@@ -3,9 +3,9 @@
  * OpenAI format. `SERVICES` has every kind of receiver in one form, so that each test of the rules runs with all of them.
  */
 import { readAddress, type OwnAddress } from '../address'
-import { CONSENT_VERSION, type AiGate } from '../guard'
+import { CONSENT_VERSION, DOCUMENT_CONSENT_VERSION, type AiGate } from '../guard'
 import { PLAIN, base64Of } from '../../testing/jpegs'
-import { originOf, providerOf, type AiFetch, type AiRequestInit, type AiResponse, type PlanPayload, type PreparedPhoto, type Receiver, type RecipePayload } from '../types'
+import { originOf, providerOf, type AiFetch, type AiRequestInit, type AiResponse, type DocumentItem, type DocumentItems, type DocumentPayload, type PlanPayload, type PreparedPhoto, type Receiver, type RecipePayload } from '../types'
 
 /** Not a key. It only has the form of one. */
 export const DUMMY_KEY = 'sk-ant-dummy-not-a-real-key-0000'
@@ -68,6 +68,23 @@ export const FOODS_ANSWER = { foods: ['eggs'], maybe: ['cream'] }
 /** A handwritten card as it is copied, with a word that nobody can read. */
 export const CARD_ANSWER = { title: 'Plum cake', description: '', ingredients: ['500 g plums', '[?] g sugar'], steps: ['Mix it.', 'Bake it.'] }
 
+/** A made-up flyer, and a recorded answer about it in the form of the schema. */
+export const FLYER: DocumentPayload = { text: 'Dear families,\nSpring Concert on Thursday, March 11 at 6:30 PM in the gym.\nPlease return the permission form by March 5.\nBring a water bottle.' }
+export const item = (over: Record<string, unknown> = {}) => ({ type: 'event', title: 'Spring Concert', date: '', weekday: 'none', end_date: '', start_time: '', end_time: '', place: '', ...over })
+export const FLYER_ANSWER = {
+  items: [
+    item({ date: '03-11', weekday: 'thursday', start_time: '18:30', place: 'Gym' }),
+    item({ type: 'task', title: 'Return the permission form', date: '03-05' }),
+    item({ type: 'list_item', title: 'Water bottle' }),
+  ],
+}
+const read = (over: Partial<DocumentItem>): DocumentItem => ({ type: 'event', title: 'Spring Concert', date: null, weekday: null, endDate: null, startTime: null, endTime: null, place: null, ...over })
+/** The same answer after it was read. */
+export const FLYER_ITEMS: DocumentItems = {
+  items: [read({ date: '03-11', weekday: 'thursday', startTime: '18:30', place: 'Gym' }), read({ type: 'task', title: 'Return the permission form', date: '03-05' }), read({ type: 'list_item', title: 'Water bottle' })],
+  dropped: 0,
+}
+
 export const PHOTO: PreparedPhoto = { jpegBase64: base64Of(PLAIN), width: 16, height: 12, approved: true }
 
 // --- The OpenAI format -----------------------------------------------------------------------------------
@@ -81,12 +98,12 @@ export function addressOf(typed: string): OwnAddress {
 export const OWN = addressOf('https://ai.example.org/openai/v1')
 export const HOME = addressOf('http://192.168.1.20:11434/v1')
 
-/** The gate that lets requests to this receiver through. */
+/** The gate that lets requests to this receiver through, of both kinds. */
 export function openGate(to: Receiver): AiGate {
   const origin = originOf(to)
   return {
     labsOn: true,
-    consent: { provider: providerOf(to), version: CONSENT_VERSION, at: '2026-12-27T10:00:00.000Z', ...(origin === null ? {} : { origin }) },
+    consent: { provider: providerOf(to), version: CONSENT_VERSION, at: '2026-12-27T10:00:00.000Z', documents: { version: DOCUMENT_CONSENT_VERSION, at: '2026-12-27T10:00:00.000Z' }, ...(origin === null ? {} : { origin }) },
     ...(typeof to === 'string' ? {} : { own: { address: to, simpler: null } }),
   }
 }

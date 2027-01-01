@@ -678,6 +678,9 @@ const AI_IMPORTS = new Set([
   // The plan and the food rules, for meal-plan-ai.ts. Both are pure.
   '../meal-plan/review',
   '../recipe-ideas/food-check',
+  // The rules for dates of the event import and the check of a wall-clock time, for extract.ts. Both are pure.
+  '../event-import/dates',
+  '../wallclock',
   // Apple's model on this device: a native module without a network request.
   '../../modules/openslate-foundation-models',
 ])
