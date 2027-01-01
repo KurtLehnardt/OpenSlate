@@ -149,7 +149,7 @@ describe('openslate-widgets native files', () => {
   // Seen in the pictures at large text: "+ 3 m…" beside "As of Thursday".
   it('the count beside the heading of the medium widget keeps its width', () => {
     expect(read('target/CalendarViews.swift')).toContain('More(content.hidden).fixedSize().layoutPriority(3)')
-    expect(read('target/ChoreViews.swift')).toContain('More(list.hidden).fixedSize().layoutPriority(3)')
+    expect(read('target/ChoreViews.swift')).toContain('More(hidden).fixedSize().layoutPriority(3)')
   })
 
   it('the sentences of the widgets are those of the specification', () => {

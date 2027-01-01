@@ -37,13 +37,20 @@ struct ChoresView: View {
   }
 }
 
+/// The numbers of rows to try, the most first. Two people stay before the text grows further, so that the widget does
+/// not become one person's; `last` is for when not even that fits at the smallest of these sizes of text.
+private func rowCounts(upTo limit: Int) -> (first: [Int], last: [Int]) {
+  let most = max(limit, 1), fewest = min(most, 2)
+  return (Array(stride(from: most, through: fewest, by: -1)), fewest > 1 ? [1] : [])
+}
+
 /// How many rows to draw, and whether the widget's name stands above them. The name gives way before a row does.
 private struct ChoreOption {
   let rows: Int
   let heading: Bool
 
-  static func all(rows: Int) -> [ChoreOption] {
-    stride(from: max(rows, 1), through: 1, by: -1).flatMap { [ChoreOption(rows: $0, heading: true), ChoreOption(rows: $0, heading: false)] }
+  static func of(_ rows: [Int]) -> [ChoreOption] {
+    rows.flatMap { [ChoreOption(rows: $0, heading: true), ChoreOption(rows: $0, heading: false)] }
   }
 }
 
@@ -61,7 +68,8 @@ private struct SmallChores: View {
   }
 
   var body: some View {
-    Fitting(options: ChoreOption.all(rows: min(day.rows.count, ChoreSize.small.rows))) { option in
+    let counts = rowCounts(upTo: min(day.rows.count, ChoreSize.small.rows))
+    Fitting(options: ChoreOption.of(counts.first), otherwise: ChoreOption.of(counts.last)) { option in
       let list = day.list(option.rows)
       // A calm day has no row to make room for.
       VStack(alignment: .leading, spacing: 3) {
@@ -73,7 +81,8 @@ private struct SmallChores: View {
           ForEach(list.rows.indices, id: \.self) { PersonRow(list.rows[$0], widest: widest, bar: false) }
           More(list.hidden)
         }
-        Footer([day.note]).frame(maxHeight: .infinity, alignment: .bottom)
+        // The note stops growing early, as the header of the other sizes does: the rows need the room.
+        Footer([day.note], lines: 1).dynamicTypeSize(...DynamicTypeSize.accessibility1).frame(maxHeight: .infinity, alignment: .bottom)
       }
     }
     .accessibilityElement(children: .ignore)
@@ -93,19 +102,29 @@ private struct ChoreList: View {
     self.size = size
   }
 
+  /// The name of the widget, the note and, on the medium size, which has no room for a line of its own, the rest.
+  private func header(name: Bool, hidden: Int) -> some View {
+    HStack(alignment: .firstTextBaseline, spacing: 8) {
+      if name { Heading(WidgetWords.chores).fixedSize() }
+      Spacer(minLength: 0)
+      Text(day.note).font(.caption2).foregroundStyle(colors.secondary).lineLimit(1).minimumScaleFactor(0.7)
+      if size == .medium { More(hidden).fixedSize().layoutPriority(3) }
+    }
+  }
+
   var body: some View {
-    Fitting(options: ChoreOption.all(rows: min(day.rows.count, size.rows))) { option in
-      let list = day.list(option.rows)
+    let counts = rowCounts(upTo: min(day.rows.count, size.rows))
+    Fitting(options: counts.first, otherwise: counts.last) { rows in
+      let list = day.list(rows)
       let widest = Widest(list.rows)
       VStack(alignment: .leading, spacing: size == .large ? 9 : 4) {
-        // With too little width the name of the widget shrinks first, then the note. The count is never cut.
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-          if option.heading { Heading(WidgetWords.chores).layoutPriority(1) }
-          Spacer(minLength: 0)
-          Text(day.note).font(.caption2).foregroundStyle(colors.secondary).lineLimit(1).minimumScaleFactor(0.7).layoutPriority(2)
-          // The medium size has no room for a line of its own.
-          if size == .medium { More(list.hidden).fixedSize().layoutPriority(3) }
+        // Without the width for both, the name of the widget is left out and not cut. The header stops growing early:
+        // the rows need the room.
+        ViewThatFits(in: .horizontal) {
+          header(name: true, hidden: list.hidden)
+          header(name: false, hidden: list.hidden)
         }
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         if let calm = day.calm {
           HStack(spacing: 6) {
             Image(systemName: "checklist").foregroundStyle(colors.label).accessibilityHidden(true)
@@ -127,24 +146,29 @@ private struct ChoreList: View {
   }
 }
 
-/// The widest count of a list, so that the counts and the bars of its rows stand under each other.
+/// The longest counts of a list, with and without the check mark. Every row keeps the room of both, so that the counts
+/// and the bars stand under each other and all rows take the same layout.
 private struct Widest {
-  let count: String
-  let done: Bool
+  let done: String?
+  let open: String?
 
   init(_ rows: [ChoreDay.Row]) {
-    count = rows.map(\.count).max { $0.count < $1.count } ?? ""
-    done = rows.contains(where: \.isDone)
+    let longest = { (rows: [ChoreDay.Row]) in rows.map(\.count).max { $0.count < $1.count } }
+    done = longest(rows.filter(\.isDone))
+    open = longest(rows.filter { !$0.isDone })
   }
 }
 
-/// One person. The first layout that fits in the width is taken, so that the count is whole at every size of text.
+/// One person. The first layout that fits in the width is taken, so that the count is whole at every size of text. With
+/// less room the bar goes first, then the mark, and then the count moves under the name.
 private struct PersonRow: View {
   let row: ChoreDay.Row
   let widest: Widest
   let bar: Bool
   private var colors = WidgetColors()
   @ScaledMetric(relativeTo: .footnote) private var nameWidth = 78.0
+  /// The width of a few letters of a name, at the size of the text.
+  @ScaledMetric(relativeTo: .footnote) private var fewLetters = 28.0
 
   init(_ row: ChoreDay.Row, widest: Widest, bar: Bool) {
     self.row = row
@@ -156,41 +180,44 @@ private struct PersonRow: View {
     Text(row.name).font(.footnote).foregroundStyle(colors.text).lineLimit(1).privacySensitive()
   }
 
+  /// As much of the name as there is room for, and at least a few letters.
+  private var shortName: some View {
+    name.frame(minWidth: fewLetters, idealWidth: fewLetters, maxWidth: .infinity, alignment: .leading)
+  }
+
   var body: some View {
     ViewThatFits(in: .horizontal) {
-      HStack(spacing: 6) {
-        Mark(row)
-        if bar {
+      if bar {
+        HStack(spacing: 6) {
+          Mark(row)
           name.frame(width: nameWidth, alignment: .leading)
           ProgressBar(row).frame(minWidth: 40, idealWidth: 40, maxWidth: .infinity)
-        } else {
-          // As much of the name as there is room for, and at least a few letters.
-          name.frame(minWidth: 34, idealWidth: 34, maxWidth: .infinity, alignment: .leading)
+          Count(row, widest: widest)
         }
+      }
+      HStack(spacing: 4) {
+        Mark(row)
+        shortName
+        Count(row, widest: widest)
+      }
+      HStack(spacing: 4) {
+        shortName
         Count(row, widest: widest)
       }
       HStack(spacing: 6) {
         Mark(row)
         stacked
-        Spacer(minLength: 0)
       }
-      HStack(spacing: 0) {
-        stacked
-        Spacer(minLength: 0)
-      }
+      stacked
       // The last one, taken also when it does not fit: the text stops growing.
-      HStack(spacing: 0) {
-        stacked
-        Spacer(minLength: 0)
-      }
-      .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+      stacked.dynamicTypeSize(...DynamicTypeSize.xxxLarge)
     }
   }
 
   /// The count under the name.
   private var stacked: some View {
     VStack(alignment: .leading, spacing: 0) {
-      name.frame(minWidth: 34, idealWidth: 34, alignment: .leading)
+      shortName
       Count(row)
     }
   }
@@ -259,8 +286,9 @@ private struct Count: View {
 
   var body: some View {
     ZStack(alignment: .trailing) {
-      // Keeps the room of the widest count of the list.
-      if let widest { words(widest.count, done: widest.done).hidden() }
+      // Keeps the room of the widest counts of the list.
+      if let count = widest?.done { words(count, done: true).hidden() }
+      if let count = widest?.open { words(count, done: false).hidden() }
       words(row.count, done: row.isDone && !redaction.contains(.privacy))
     }
     .fixedSize()

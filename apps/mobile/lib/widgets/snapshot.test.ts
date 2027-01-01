@@ -11,7 +11,7 @@ import { SNAPSHOT_MAX_BYTES, SNAPSHOT_VERSION } from '../../modules/openslate-wi
 import { routerCanRead } from '../incoming-link'
 import { withTodayState } from '../task-progress'
 import { addDaysTo, buildAgenda } from '../today/agenda'
-import { choreColumns } from '../today/chores'
+import { choreColumns, choreRows } from '../today/chores'
 import { toWallClock } from '../wallclock'
 import {
   AFTER_EVENTS,
@@ -724,6 +724,17 @@ describe('the chores', () => {
     expect(s.chores[0].rows).toHaveLength(7)
     expect(s.chores[0].more).toBe(3)
   })
+})
+
+// The chore widget draws these files (modules/openslate-widgets/fixtures/chores*.shown.txt has what it says of them).
+it.each(['chores', 'chores-many'])('the rows and counts of the fixture "%s" are those of the Today tile', (name) => {
+  const description = JSON.parse(readFileSync(join(FIXTURES, `${name}.input.json`), 'utf8')) as HouseholdDescription
+  const inputs = inputOf(description, routeForExternalEvent)
+  const today = description.now.slice(0, 10)
+  const tile = choreRows(choreColumns(inputs.tasks, inputs.members, description.timezone, today, new Date(inputs.now)))
+  const [day] = buildSnapshot(inputs).snapshot.chores
+  expect(day.rows.map((r) => [r.name, r.done, r.total])).toEqual(tile.shown.map((c) => [c.name, c.done, c.total]))
+  expect(day.more).toBe(tile.hidden.length)
 })
 
 // --- the shared fixtures ------------------------------------------------------------------------------------------

@@ -103,14 +103,19 @@ struct Heading: View {
 /// "Some calendars could not be loaded" and "As of Tuesday".
 struct Footer: View {
   let words: [String]
+  /// How many lines each of the words may take.
+  let lines: Int
   private var colors = WidgetColors()
 
-  init(_ words: [String?]) { self.words = words.compactMap { $0 } }
+  init(_ words: [String?], lines: Int = 2) {
+    self.words = words.compactMap { $0 }
+    self.lines = lines
+  }
 
   var body: some View {
     if !words.isEmpty {
       VStack(alignment: .leading, spacing: 0) {
-        ForEach(words.indices, id: \.self) { Text(words[$0]).lineLimit(2).minimumScaleFactor(0.7) }
+        ForEach(words.indices, id: \.self) { Text(words[$0]).lineLimit(lines).minimumScaleFactor(0.7) }
       }
       .font(.caption2)
       .foregroundStyle(colors.secondary)
