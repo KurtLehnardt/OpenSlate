@@ -61,7 +61,8 @@ export default function ImportPasteScreen() {
   useSharedItem('text', {
     arrived: ({ text: given }) => setText(given),
     settled: handleContinue,
-    idle: ({ text: given }) => text === given,
+    unchanged: ({ text: given }) => text === given,
+    running: () => false,
   })
 
   return (

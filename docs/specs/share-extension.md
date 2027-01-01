@@ -68,7 +68,7 @@ iOS shows OpenSlate only for a web address, text and pictures (`NSExtensionActiv
 
 ## 3. The app takes it over
 
-`lib/share/` and `hooks/useSharedItems.ts`. Without the extension the app asks the native module once whether it is there, and then has no listener, no timer and no look at the folder.
+`lib/share/` and `hooks/useSharedItems.tsx`. Without the extension the app asks the native module once whether it is there, and then has no listener, no timer, no look at the folder and no notice.
 
 ### 3.1 When it looks
 
@@ -80,14 +80,23 @@ One limit: while OpenSlate stays active beside another app in Split View, a shar
 
 ### 3.2 When an item has to wait
 
-- A backup, a restore, an erase or a join is running (`lib/backup/busy.ts`).
-- The PIN pad, a sheet, a form or a question is open.
-- A field has text that was not saved (`hooks/useUnsavedInput.ts`).
-- A screen is open that is not listed in `lib/share/places.ts`. A new screen therefore makes items wait until somebody lists it.
+`lib/share/places.ts` has the lists of the screens.
+
+**It opens by itself** over every tab and over each screen where nothing can be lost: a recipe, the photos, the weather and most other settings.
+
+**It asks first** where somebody may be typing: the pantry, the recipe ideas, the household, an import that the person has begun, and every other screen that is not listed. The same holds while a field anywhere has text that was not saved (`hooks/useUnsavedInput.ts`). A notice at the bottom says "1 shared item is waiting" with Open and Dismiss. Open puts the import over the screen, which is still there afterwards with everything in it. After Dismiss the notice stays away until the next return to the app.
+
+**It waits without a notice** while
+
+- a backup, a restore, an erase or a join is running (`lib/backup/busy.ts`), and on their screens and the one of the PIN;
+- the PIN pad, a sheet, a form or a question is open, or the screensaver is up over a screen of the second kind;
+- an import runs or photos are added, because its result opens over whatever is in front by then;
+- onboarding is not over;
+- a screen is open that goes back by itself when its work is done (Send to Kroger, a new calendar subscription), or the list of several recipes from one text, which a second text would replace.
 
 Several items come one after the other, the oldest first. The next one comes when the import before it was saved or left.
 
-**An import that stopped gives way.** The screen shows the advice for a pin, or why a link cannot be used, and the person then shares the page of the recipe. The new item takes the place of that import screen when the screen came from a shared item, nothing runs on it, and the person changed nothing. Text that was typed or changed, a running import, text that was read from a picture, pages that wait for Read and a review are never replaced. An item that was already waiting behind it does not replace it before the next return to the app, because nobody would have read the advice by then.
+**An import that stopped gives way.** The screen shows the advice for a pin, or why a link cannot be used, and the person then shares the page of the recipe. The new item takes the place of that import screen when the screen came from a shared item, nothing runs on it, and the person changed nothing. Text that was typed or changed, a running import, text that was read from a picture, pages that wait for Read and a review are never replaced. An item that was already waiting behind it does not replace it before the next return to the app, because nobody would have read the advice by then. The notice shows for it instead.
 
 ### 3.3 Once
 

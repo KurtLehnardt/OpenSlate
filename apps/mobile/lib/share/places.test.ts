@@ -2,10 +2,12 @@ import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { SCREENS } from '../shell/return-home'
-import { mayOpenOver, sharedPlace } from './places'
+import { sharedPlace } from './places'
 
 const APP = resolve(import.meta.dirname, '../../app')
-const covered = Object.keys(SCREENS).filter((screen) => mayOpenOver([screen]))
+const HOME = '(tabs)/today/index'
+const may = (...screens: string[]) => sharedPlace(screens, false, false).may
+const covered = Object.keys(SCREENS).filter((screen) => may(screen) === 'open')
 const FIELD = /<(?:TextInput|LongTextField)\b/
 
 /** The screen and the components of the app that it imports itself. Those of components/ui are the fields. */
@@ -17,10 +19,15 @@ function sources(screen: string): string[] {
 }
 
 describe('over which screens a shared item opens', () => {
-  it('never where a person types or something runs', () => {
+  it('over every tab, and over a recipe, the photos or a setting that is open on one', () => {
+    for (const tab of ['today', 'calendar', 'tasks', 'lists', 'meals', 'more']) expect(may(`(tabs)/${tab}/index`)).toBe('open')
+    expect(may('(tabs)/meals/index', 'recipe/index', 'recipe/[id]')).toBe('open')
+    expect(may('(tabs)/more/index', 'settings/menu/[category]', 'settings/appearance')).toBe('open')
+    for (const screen of ['photos/index', 'photos/[albumId]', 'settings/weather', 'settings/recipe-ideas']) expect(may(HOME, screen), screen).toBe('open')
+  })
+
+  it('only after a tap where a person may be typing', () => {
     for (const screen of [
-      'index',
-      'onboarding/index',
       'event/[id]',
       'event/import',
       'task/[id]',
@@ -28,52 +35,47 @@ describe('over which screens a shared item opens', () => {
       'recipe/ideas',
       'recipe/import',
       'recipe/import-link',
-      'recipe/import-list',
       'recipe/import-photo',
       'pantry/index',
       'pantry/[id]',
-      'photos/index',
-      'photos/[albumId]',
-      'grocery/kroger-send',
-      'settings/data',
-      'settings/sharing',
-      'settings/security',
+      'settings/ai',
+      'settings/grocery',
       'settings/household',
+      'settings/meal-categories',
       'settings/profile',
+      'settings/report-issue',
     ]) {
       expect(SCREENS, screen).toHaveProperty([screen])
-      expect(mayOpenOver(['(tabs)/today/index', screen]), screen).toBe(false)
+      expect(may(HOME, screen), screen).toBe('ask')
     }
+    expect(may('(tabs)/meals/index', 'pantry/[id]', 'recipe/[id]')).toBe('ask')
+    expect(sharedPlace(['(tabs)/lists/index'], false, true).may).toBe('ask')
   })
 
-  it('over every tab, and over a recipe or a setting that is open on one', () => {
-    for (const tab of ['today', 'calendar', 'tasks', 'lists', 'meals', 'more']) expect(mayOpenOver([`(tabs)/${tab}/index`])).toBe(true)
-    expect(mayOpenOver(['(tabs)/meals/index', 'recipe/index', 'recipe/[id]'])).toBe(true)
-    expect(mayOpenOver(['(tabs)/more/index', 'settings/menu/[category]', 'settings/appearance'])).toBe(true)
-  })
-
-  it('not over a form that another screen covers, a screen that is new, or none at all', () => {
-    expect(mayOpenOver(['(tabs)/meals/index', 'pantry/[id]', 'recipe/[id]'])).toBe(false)
-    expect(mayOpenOver(['(tabs)/meals/index', 'recipe/brand-new'])).toBe(false)
-    expect(mayOpenOver([])).toBe(false)
+  it('never, and without a notice, where the app must be left alone', () => {
+    for (const screen of ['index', 'onboarding/index', 'settings/data', 'settings/sharing', 'settings/security', 'settings/calendar-subscription', 'grocery/kroger-send', 'recipe/import-list']) {
+      expect(SCREENS, screen).toHaveProperty([screen])
+      expect(may(HOME, screen), screen).toBe('wait')
+      expect(may(HOME, screen, 'recipe/[id]'), screen).toBe('wait')
+    }
+    expect(may()).toBe('wait')
+    expect(may(HOME, 'recipe/brand-new')).toBe('wait')
   })
 
   it('takes the place of an import screen that only shows what was shared, and of nothing else', () => {
-    const home = '(tabs)/meals/index'
     for (const screen of ['recipe/import', 'recipe/import-link', 'recipe/import-photo']) {
-      expect(sharedPlace([home, screen], true)).toBe('replace')
-      expect(sharedPlace([home, screen], false)).toBe('wait')
-      expect(sharedPlace([home, 'event/import', screen], true)).toBe('wait')
-      expect(sharedPlace([home, screen, 'event/import'], true)).toBe('wait')
+      expect(sharedPlace([HOME, screen], true, false)).toEqual({ may: 'open', replace: true })
+      expect(sharedPlace([HOME, screen], false, false)).toEqual({ may: 'ask', replace: false })
+      expect(sharedPlace([HOME, 'pantry/index', screen], true, false)).toEqual({ may: 'ask', replace: true })
+      expect(sharedPlace([HOME, screen, 'event/import'], true, false)).toEqual({ may: 'ask', replace: false })
+      expect(sharedPlace([HOME, 'settings/data', screen], true, false).may).toBe('wait')
     }
-    expect(sharedPlace([home, 'recipe/import-list'], true)).toBe('wait')
-    expect(sharedPlace([home], true)).toBe('open')
-    expect(sharedPlace([], true)).toBe('wait')
+    expect(sharedPlace([HOME], true, false)).toEqual({ may: 'open', replace: false })
   })
 
-  it('a listed screen has no field that could lose its text', () => {
+  it('a screen that it opens over without a tap has no field that could lose its text', () => {
     const withField = covered.filter((screen) => !screen.startsWith('(tabs)/') && sources(screen).some((source) => FIELD.test(source) && !source.includes('useUnsavedInput(')))
-    // It searches the list, and the search is still there afterwards.
-    expect(withField).toEqual(['recipe/index'])
+    // Two search for something, and the words are still there afterwards. The third has its field in development builds only.
+    expect(withField).toEqual(['recipe/index', 'settings/recipe-ideas', 'settings/weather'])
   })
 })

@@ -7,19 +7,24 @@ import type { SharedContents, SharedKind } from '../lib/share/item'
 /** The screen has slid in by then. iOS can lose a screen that is replaced while it still moves. */
 export const SETTLED_MS = 700
 
-/** The import screens that are open, the newest last. Each answers whether another shared item may take its place. */
-const open: (() => boolean)[] = []
+/** The import screens that are open, the newest last, also those that the person opened by hand. */
+const open: { idle(): boolean; running(): boolean }[] = []
 
 /** Whether the import screen in front only shows what was shared: it has stopped, and the person changed nothing. */
-export const isSharedImportIdle = (): boolean => open.at(-1)?.() === true
+export const isSharedImportIdle = (): boolean => open.at(-1)?.idle() === true
+
+/** Whether an import runs on any of them. */
+export const isSharedImportRunning = (): boolean => open.some((screen) => screen.running())
 
 interface SharedItemUse<K extends SharedKind> {
   /** Gets what was shared, once. */
   arrived(content: SharedContents[K]): unknown
   /** The screen stands still: go on without a tap. */
   settled?(): unknown
-  /** Asked at any time: nothing runs, and nothing on the screen would be lost with it. */
-  idle(content: SharedContents[K]): boolean
+  /** Asked at any time: whether the screen shows what was shared, and nothing that would be lost with it. */
+  unchanged(content: SharedContents[K]): boolean
+  /** Asked at any time: whether the screen waits for an answer that it will act on. */
+  running(): boolean
 }
 
 /** For an import screen: takes over what was shared from another app, when the route names it. Returns whether the route does. */
@@ -32,9 +37,10 @@ export function useSharedItem<K extends SharedKind>(kind: K, use: SharedItemUse<
   const shows = useRef<SharedContents[K] | null>(null)
 
   useEffect(() => {
-    const mayGo = () => shows.current !== null && now.current.idle(shows.current)
-    open.push(mayGo)
-    return () => void open.splice(open.indexOf(mayGo), 1)
+    const running = () => now.current.running()
+    const screen = { running, idle: () => shows.current !== null && !running() && now.current.unchanged(shows.current) }
+    open.push(screen)
+    return () => void open.splice(open.indexOf(screen), 1)
   }, [])
 
   useEffect(() => {

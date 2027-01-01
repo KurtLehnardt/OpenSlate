@@ -140,7 +140,8 @@ export default function ImportPhotoScreen() {
       }
     },
     // Text that was read, and pages that wait for it, would be lost with the screen.
-    idle: () => !running.current && text === '' && unread === 0 && replacing === null,
+    unchanged: () => text === '' && unread === 0 && replacing === null,
+    running: () => running.current,
   })
 
   const pickPages = async (source: PhotoSource) => {

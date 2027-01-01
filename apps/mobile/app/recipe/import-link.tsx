@@ -94,7 +94,8 @@ export default function ImportLinkScreen() {
   const shared = useSharedItem('link', {
     arrived: ({ url: link }) => setUrl(link),
     settled: () => void handleContinue(),
-    idle: ({ url: link }) => url === link && !running.current,
+    unchanged: ({ url: link }) => url === link,
+    running: () => running.current,
   })
 
   const handleCancel = () => controller.current?.abort()

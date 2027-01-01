@@ -286,6 +286,11 @@ describe('an import that stopped gives way to what is shared next', () => {
     await share(app, items, 2, link(PAGE))
     await app.advance(30_000)
     expect([at(app), field(app, ADDRESS), items.items.size]).toEqual(['/recipe/import-link', 'https://www.example.com/my', 1])
+    await app.press('Open the shared item')
+    await filledIn(app)
+    await app.press('Save recipe')
+    await settle(app)
+    expect([at(app), field(app, ADDRESS)]).toEqual(['/recipe/import-link', 'https://www.example.com/my'])
   })
 
   it('text that was read from a picture stays', async () => {
@@ -323,6 +328,7 @@ describe('an import that stopped gives way to what is shared next', () => {
     await share(app, items, 1, link(PIN))
     await app.advance(30_000)
     expect([field(app, ADDRESS), items.items.size]).toEqual([PIN, 1])
+    expect(app.screen.text()).toContain('1 shared item is waiting')
     await appState(app, 'background')
     await appState(app, 'active')
     await filledIn(app)
@@ -350,6 +356,7 @@ describe('never in the middle of something', () => {
     await app.advance(30_000)
     expect([at(app), items.items.size]).toEqual(['/list/shop', 1])
     expect(field(app, 'Add item to list')).toBe('Mil')
+    expect(app.screen.text()).toContain('1 shared item is waiting')
     await app.type('Add item to list', '')
     await later(app)
     await shown(app)
@@ -424,6 +431,73 @@ describe('never in the middle of something', () => {
   })
 })
 
+describe('the notice that something waits', () => {
+  const ONE = '1 shared item is waiting'
+  const says = (app: App) => app.screen.text().includes('waiting')
+
+  it.each(['/photos', '/photos/all', '/settings/weather', '/settings/recipe-ideas'])('is not needed on %s, where the item opens by itself', async (path) => {
+    const { app, items } = await open()
+    await app.navigate(path as never)
+    await share(app, items, 1, text(SOUP))
+    await settle(app)
+    expect(field(app, 'Recipe title')).toBe('Tomato soup')
+  })
+
+  it.each(['/pantry', '/recipe/ideas', '/settings/household', '/recipe/import'])('on %s: a tap opens the item, and the screen is still there afterwards', async (path) => {
+    const { app, items } = await open()
+    await app.navigate(path as never)
+    await share(app, items, 1, text(SOUP))
+    await app.advance(10_000)
+    expect([at(app), items.items.size]).toEqual([path, 1])
+    expect(app.screen.text()).toContain(ONE)
+    await app.press('Open the shared item')
+    expect(at(app)).toBe('/recipe/import')
+    expect(says(app)).toBe(false)
+    await settle(app)
+    expect(field(app, 'Recipe title')).toBe('Tomato soup')
+    await app.press('Save recipe')
+    await settle(app)
+    expect(at(app)).toBe(path)
+    expect(recipes(app)).toEqual(['Tomato soup'])
+  })
+
+  it('counts, and comes back for the next one', async () => {
+    const { app, items } = await open()
+    await app.navigate('/pantry')
+    items.add(1, text(SOUP))
+    await share(app, items, 2, text(SOUP.replace('Tomato', 'Second')))
+    expect(app.screen.text()).toContain('2 shared items are waiting')
+    await app.press('Open the first shared item')
+    await settle(app)
+    await app.press('Save recipe')
+    await later(app)
+    expect(at(app)).toBe('/pantry')
+    expect(app.screen.text()).toContain(ONE)
+    await app.press('Dismiss message')
+    await app.advance(30_000)
+    expect([says(app), items.items.size]).toEqual([false, 1])
+  })
+
+  it('goes at once under a sheet or on a screen that must be left alone', async () => {
+    const { app, items } = await open()
+    await app.navigate('/pantry')
+    await share(app, items, 1, text(SOUP))
+    expect(says(app)).toBe(true)
+    await app.navigate('/settings/data')
+    expect(says(app)).toBe(false)
+    await app.advance(30_000)
+    expect([at(app), says(app), items.items.size]).toEqual(['/settings/data', false, 1])
+  })
+
+  it.each(['/settings/sharing', '/settings/security', '/settings/data'])('never shows on %s', async (path) => {
+    const { app, items } = await open()
+    await app.navigate(path as never)
+    await share(app, items, 1, text(SOUP))
+    await app.advance(10_000)
+    expect([says(app), items.items.size]).toEqual([false, 1])
+  })
+})
+
 describe('on the wall', () => {
   const wall: SeedFn = async (ctx) => {
     await seedHousehold(ctx)
@@ -467,8 +541,11 @@ describe('a build without the extension', () => {
   const listeners = async (natives: RenderAppOptions['natives']) => {
     const app = await renderApp({ natives })
     const counts = [app.natives.appState.listeners.size, app.clock.pending().length]
+    await app.navigate('/pantry')
     await appState(app, 'background')
     await appState(app, 'active')
+    await rest(app)
+    expect(app.screen.text()).not.toContain('waiting')
     await app.unmount()
     return counts
   }
