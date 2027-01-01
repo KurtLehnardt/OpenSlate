@@ -7,7 +7,7 @@ import { createRepos } from '../db/repos'
 import { openNodeConnection } from '../db/testing/node-driver'
 import { applyExisting, duplicateKey } from './review'
 import { addAllLabel, addExtras, countWords, renameExtra, reviewOfSuggestions, selectedExtras, setAllExtras, toggleExtra, undoExtras } from './extras'
-import { foundNotes } from './service-words'
+import { foundNotes, nothingFoundText } from './service-words'
 
 const FOUND: Extraction = {
   suggestions: [
@@ -55,6 +55,11 @@ describe('the review of suggestions', () => {
     expect([addAllLabel(2, 0, false), addAllLabel(0, 0, true), addAllLabel(1, 0, true), addAllLabel(1, 2, true)]).toEqual(['Add 2 events', 'Add', 'Add 1 item', 'Add 3 items'])
     expect(foundNotes('anthropic', { dropped: 1, cut: true }).slice(1)).toEqual(['The text was long, so only its first part was read.', '1 more suggestion could not be used.'])
     expect(foundNotes('anthropic', { dropped: 0, cut: false })).toHaveLength(1)
+    expect([0, 1, 2].map((n) => nothingFoundText('anthropic', n))).toEqual([
+      'Claude found no events, chores or list items in this.',
+      'Claude found 1 item, but it could not be read.',
+      'Claude found 2 items, but they could not be read.',
+    ])
   })
 })
 

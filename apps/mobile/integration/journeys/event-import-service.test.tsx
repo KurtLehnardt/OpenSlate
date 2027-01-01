@@ -122,6 +122,15 @@ describe('the text of a document', () => {
     expect(requests()).toHaveLength(2)
   })
 
+  it('of which nothing can be read is not called empty', async () => {
+    const app = await open()
+    await askAbout(app)
+    await reply(app, answerOf({ items: [item({ title: 'Concert', date: 'March 11' }), item({ title: 'Play', date: '03-12', start_time: '6 PM' })] }))
+    expect(app.screen.text()).toContain('Claude found 2 items, but they could not be read.')
+    expect(app.screen.text()).not.toContain('found no events')
+    expect(longText(app, BOX)).toBe(FLYER)
+  })
+
   it('with instructions in it only becomes suggestions, and the app does nothing else', async () => {
     const app = await open()
     const before = saved(app)

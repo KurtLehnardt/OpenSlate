@@ -239,7 +239,7 @@ export default function ImportEventsScreen() {
       const found = suggestionsFrom(result.answer, householdTodayKey(tz))
       const review = reviewOfSuggestions(found)
       if (found.suggestions.length === 0 && found.unplaced.length === 0) {
-        setMessage(nothingFoundText(result.by))
+        setMessage(nothingFoundText(result.by, found.dropped))
         return
       }
       setExisting(new Set())

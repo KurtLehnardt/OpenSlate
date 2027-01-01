@@ -6,7 +6,11 @@ export const readTextLabel = (by: Receiver): string => `Read the text with ${rea
 export const readPhotoLabel = (by: Receiver): string => `Read a photo with ${readerName(by)}`
 export const SERVICE_HINT = 'This can also find chores and things to buy, and read schedules that the app reads poorly.'
 export const readingDocumentText = (by: Receiver): string => `${readerName(by)} is reading. This can take up to a minute.`
-export const nothingFoundText = (by: Receiver): string => `${readerName(by)} found no events, chores or list items in this.`
+/** When there is nothing to review. `dropped`: how many were found, but were not valid. */
+export const nothingFoundText = (by: Receiver, dropped: number): string =>
+  dropped === 0
+    ? `${readerName(by)} found no events, chores or list items in this.`
+    : `${readerName(by)} found ${dropped === 1 ? '1 item, but it' : `${dropped} items, but they`} could not be read.`
 
 /** Above the suggestions. `dropped`: how many could not be used. */
 export function foundNotes(by: Receiver, { dropped, cut }: { dropped: number; cut: boolean }): string[] {
