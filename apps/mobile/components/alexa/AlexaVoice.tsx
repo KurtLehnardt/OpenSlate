@@ -1,5 +1,6 @@
 import React, { useMemo, useState, useSyncExternalStore } from 'react'
 import { Alert, StyleSheet, TouchableOpacity, View } from 'react-native'
+import { useUnsavedInput } from '../../hooks/useUnsavedInput'
 import type { AlexaSync } from '../../lib/alexa/sync'
 import { requireAdminAccess } from '../../lib/pin-guard'
 import { ALEXA_CODE_PHRASE, ALEXA_VOICE_PHRASES, voiceProblem } from '../../lib/settings/alexa'
@@ -17,6 +18,8 @@ export function AlexaVoice({ sync, host }: { sync: AlexaSync; host: string }) {
   const [code, setCode] = useState('')
   const [busy, setBusy] = useState(false)
   const digits = code.replace(/\D/g, '')
+  // Nothing opens over a code that is half typed: it works for ten minutes only.
+  useUnsavedInput(code !== '')
 
   const doIt = async (work: () => Promise<void>) => {
     if (busy || !(await requireAdminAccess('Change Alexa'))) return

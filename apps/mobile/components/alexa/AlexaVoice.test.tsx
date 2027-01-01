@@ -2,6 +2,7 @@
 /** Settings > Alexa, the part for groceries, dinner and chores (issue #554): the code, turning it off, and what it says. */
 import { createElement } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { hasUnsavedInput } from '../../hooks/useUnsavedInput'
 import type { AlexaState, AlexaSync } from '../../lib/alexa/sync'
 import { ALEXA_CODE_PHRASE, ALEXA_VOICE_PHRASES, voiceProblem } from '../../lib/settings/alexa'
 import { mount } from '../testing/mount'
@@ -75,13 +76,17 @@ describe('AlexaVoice', () => {
 
   it('connects with a code of six digits, however it is typed, and then shows what to say', async () => {
     const screen = open()
+    expect(hasUnsavedInput()).toBe(false)
     await type(screen, '12345')
+    // So nothing that is shared to the app opens over it.
+    expect(hasUnsavedInput()).toBe(true)
     await tap(screen, 'Connect Alexa')
     expect(codes).toEqual([])
     await type(screen, '123 456')
     await tap(screen, 'Connect Alexa')
     expect(codes).toEqual(['123456'])
     expect(screen.host.textContent).toContain('Alexa is connected')
+    expect(hasUnsavedInput()).toBe(false)
     for (const { phrase } of ALEXA_VOICE_PHRASES) expect(screen.host.textContent).toContain(phrase)
   })
 
