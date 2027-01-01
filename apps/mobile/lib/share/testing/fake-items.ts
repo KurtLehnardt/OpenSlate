@@ -18,7 +18,8 @@ export interface FakeItems {
   add(n: number, ...parts: unknown[]): string
 }
 
-export const TAKEN = 'file:///cache/shared-items'
+/** In the caches of lib/db/testing/fake-fs.ts, which has no file:// in its addresses. */
+export const TAKEN = '/cache/shared-items'
 
 export function fakeItems(): FakeItems {
   const fake: FakeItems = {
