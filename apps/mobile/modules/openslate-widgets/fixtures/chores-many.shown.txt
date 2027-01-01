@@ -1,0 +1,105 @@
+at +0 s
+ Thursday, May 13
+ small: (Nothing planned today) -: - -> skylite:///calendar?day=2027-05-13
+ medium: (Nothing planned today) +0
+ large: (Nothing planned today) +0
+at +30000 s
+ Friday, May 14 [As of Thursday]
+ small: (Nothing planned today) -: - -> skylite:///calendar?day=2027-05-14
+ medium: (Nothing planned today) +0
+ large: (Nothing planned today) +0
+at +116400 s
+ Saturday, May 15 [As of Thursday]
+ small: (Nothing planned today) -: - -> skylite:///calendar?day=2027-05-15
+ medium: (Nothing planned today) +0
+ large: (Nothing planned today) +0
+at +202800 s
+ Sunday, May 16 [As of Thursday]
+ small: (Nothing planned today) -: - -> skylite:///calendar?day=2027-05-16
+ medium: (Nothing planned today) +0
+ large: (Nothing planned today) +0
+at +289200 s
+ Monday, May 17 [As of Thursday]
+ small: (Nothing planned today) -: - -> skylite:///calendar?day=2027-05-17
+ medium: (Nothing planned today) +0
+ large: (Nothing planned today) +0
+at +375600 s
+ Tuesday, May 18 [As of Thursday]
+ small: (Nothing planned today) -: - -> skylite:///calendar?day=2027-05-18
+ medium: (Nothing planned today) +0
+ large: (Nothing planned today) +0
+at +462000 s
+ Wednesday, May 19 [As of Thursday]
+ small: (Nothing planned today) -: - -> skylite:///calendar?day=2027-05-19
+ medium: (Nothing planned today) +0
+ large: (Nothing planned today) +0
+at +548400 s
+ (Open OpenSlate to update)
+again: +86400 s
+at the end of the file: Open OpenSlate to update
+chores:
+at +0 s [As of 3:40 PM] -> skylite:///(tabs)/tasks?wall=1&from=today
+  M Mia: 0 of 2 -> skylite:///(tabs)/tasks?wall=1&member=m1&from=today
+  L Leo: 1 of 2 -> skylite:///(tabs)/tasks?wall=1&member=m2&from=today
+  A Ada: 2 of 2 ✓ -> skylite:///(tabs)/tasks?wall=1&member=m3&from=today
+  S Sam: 0 of 2 -> skylite:///(tabs)/tasks?wall=1&member=m4&from=today
+  N Noor: 1 of 2 -> skylite:///(tabs)/tasks?wall=1&member=m5&from=today
+  B Ben: 2 of 2 ✓ -> skylite:///(tabs)/tasks?wall=1&member=m6&from=today
+  I Ivy: 0 of 2 -> skylite:///(tabs)/tasks?wall=1&member=m7&from=today
+  small 3 +7, medium 4 +6, large 7 +3
+at +30000 s [As of Thursday] -> skylite:///(tabs)/tasks?wall=1&from=today
+  M Mia: 0 of 2 -> skylite:///(tabs)/tasks?wall=1&member=m1&from=today
+  L Leo: 0 of 2 -> skylite:///(tabs)/tasks?wall=1&member=m2&from=today
+  A Ada: 0 of 2 -> skylite:///(tabs)/tasks?wall=1&member=m3&from=today
+  S Sam: 0 of 2 -> skylite:///(tabs)/tasks?wall=1&member=m4&from=today
+  N Noor: 0 of 2 -> skylite:///(tabs)/tasks?wall=1&member=m5&from=today
+  B Ben: 0 of 2 -> skylite:///(tabs)/tasks?wall=1&member=m6&from=today
+  I Ivy: 0 of 2 -> skylite:///(tabs)/tasks?wall=1&member=m7&from=today
+  small 3 +7, medium 4 +6, large 7 +3
+at +116400 s [As of Thursday] -> skylite:///(tabs)/tasks?wall=1&from=today
+  M Mia: 0 of 2 -> skylite:///(tabs)/tasks?wall=1&member=m1&from=today
+  L Leo: 0 of 2 -> skylite:///(tabs)/tasks?wall=1&member=m2&from=today
+  A Ada: 0 of 2 -> skylite:///(tabs)/tasks?wall=1&member=m3&from=today
+  S Sam: 0 of 2 -> skylite:///(tabs)/tasks?wall=1&member=m4&from=today
+  N Noor: 0 of 2 -> skylite:///(tabs)/tasks?wall=1&member=m5&from=today
+  B Ben: 0 of 2 -> skylite:///(tabs)/tasks?wall=1&member=m6&from=today
+  I Ivy: 0 of 2 -> skylite:///(tabs)/tasks?wall=1&member=m7&from=today
+  small 3 +7, medium 4 +6, large 7 +3
+at +202800 s [As of Thursday] -> skylite:///(tabs)/tasks?wall=1&from=today
+  M Mia: 0 of 2 -> skylite:///(tabs)/tasks?wall=1&member=m1&from=today
+  L Leo: 0 of 2 -> skylite:///(tabs)/tasks?wall=1&member=m2&from=today
+  A Ada: 0 of 2 -> skylite:///(tabs)/tasks?wall=1&member=m3&from=today
+  S Sam: 0 of 2 -> skylite:///(tabs)/tasks?wall=1&member=m4&from=today
+  N Noor: 0 of 2 -> skylite:///(tabs)/tasks?wall=1&member=m5&from=today
+  B Ben: 0 of 2 -> skylite:///(tabs)/tasks?wall=1&member=m6&from=today
+  I Ivy: 0 of 2 -> skylite:///(tabs)/tasks?wall=1&member=m7&from=today
+  small 3 +7, medium 4 +6, large 7 +3
+at +289200 s [As of Thursday] -> skylite:///(tabs)/tasks?wall=1&from=today
+  M Mia: 0 of 2 -> skylite:///(tabs)/tasks?wall=1&member=m1&from=today
+  L Leo: 0 of 2 -> skylite:///(tabs)/tasks?wall=1&member=m2&from=today
+  A Ada: 0 of 2 -> skylite:///(tabs)/tasks?wall=1&member=m3&from=today
+  S Sam: 0 of 2 -> skylite:///(tabs)/tasks?wall=1&member=m4&from=today
+  N Noor: 0 of 2 -> skylite:///(tabs)/tasks?wall=1&member=m5&from=today
+  B Ben: 0 of 2 -> skylite:///(tabs)/tasks?wall=1&member=m6&from=today
+  I Ivy: 0 of 2 -> skylite:///(tabs)/tasks?wall=1&member=m7&from=today
+  small 3 +7, medium 4 +6, large 7 +3
+at +375600 s [As of Thursday] -> skylite:///(tabs)/tasks?wall=1&from=today
+  M Mia: 0 of 2 -> skylite:///(tabs)/tasks?wall=1&member=m1&from=today
+  L Leo: 0 of 2 -> skylite:///(tabs)/tasks?wall=1&member=m2&from=today
+  A Ada: 0 of 2 -> skylite:///(tabs)/tasks?wall=1&member=m3&from=today
+  S Sam: 0 of 2 -> skylite:///(tabs)/tasks?wall=1&member=m4&from=today
+  N Noor: 0 of 2 -> skylite:///(tabs)/tasks?wall=1&member=m5&from=today
+  B Ben: 0 of 2 -> skylite:///(tabs)/tasks?wall=1&member=m6&from=today
+  I Ivy: 0 of 2 -> skylite:///(tabs)/tasks?wall=1&member=m7&from=today
+  small 3 +7, medium 4 +6, large 7 +3
+at +462000 s [As of Thursday] -> skylite:///(tabs)/tasks?wall=1&from=today
+  M Mia: 0 of 2 -> skylite:///(tabs)/tasks?wall=1&member=m1&from=today
+  L Leo: 0 of 2 -> skylite:///(tabs)/tasks?wall=1&member=m2&from=today
+  A Ada: 0 of 2 -> skylite:///(tabs)/tasks?wall=1&member=m3&from=today
+  S Sam: 0 of 2 -> skylite:///(tabs)/tasks?wall=1&member=m4&from=today
+  N Noor: 0 of 2 -> skylite:///(tabs)/tasks?wall=1&member=m5&from=today
+  B Ben: 0 of 2 -> skylite:///(tabs)/tasks?wall=1&member=m6&from=today
+  I Ivy: 0 of 2 -> skylite:///(tabs)/tasks?wall=1&member=m7&from=today
+  small 3 +7, medium 4 +6, large 7 +3
+at +548400 s (Open OpenSlate to update)
+again: +86400 s

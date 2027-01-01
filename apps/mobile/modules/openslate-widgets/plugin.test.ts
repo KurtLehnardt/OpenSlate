@@ -230,7 +230,7 @@ describe('the widgets plugin with the flag', () => {
     expect(broken((p) => (targetOf(p, APP).dependencies = []))).toThrow(/does not depend/)
     expect(broken((p) => (objects(p, 'PBXCopyFilesBuildPhase')[0][1].dstSubfolderSpec = 10))).toThrow(/PlugIns/)
     expect(broken((p) => (objects(p, 'PBXCopyFilesBuildPhase')[0][1].files = []))).toThrow(/PlugIns/)
-    expect(broken((p) => (targetOf(p, 'OpenSlateWidgets').buildPhases = []))).toThrow(/0 of \d Swift files/)
+    expect(broken((p) => (targetOf(p, 'OpenSlateWidgets').buildPhases = []))).toThrow(/0 of \d+ Swift files/)
     expect(broken((p) => (targetOf(p, 'OpenSlateWidgets').name = 'Other'))).toThrow(/0 targets/)
   })
 

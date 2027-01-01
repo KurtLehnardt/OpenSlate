@@ -27,6 +27,8 @@ export const SNAPSHOT_MAX_BYTES = 64 * 1024
 /** The names of "Next event" and "Today" (target/CalendarWidgets.swift). iOS knows a widget by its name. */
 export const NEXT_EVENT_WIDGET = 'OpenSlateNextEvent'
 export const TODAY_WIDGET = 'OpenSlateToday'
+/** The name of "Chores" (target/ChoreWidgets.swift). */
+export const CHORES_WIDGET = 'OpenSlateChores'
 
 /** Which widgets draw which part of the file, by the names that iOS knows them by. */
 export interface WidgetKinds {
@@ -35,8 +37,7 @@ export interface WidgetKinds {
   /** Those that show when the file was written. */
   everyWrite: string[]
 }
-/** Step W5 adds the chore widget here. */
-export const WIDGET_KINDS: WidgetKinds = { calendar: [NEXT_EVENT_WIDGET, TODAY_WIDGET], chores: [], everyWrite: [] }
+export const WIDGET_KINDS: WidgetKinds = { calendar: [NEXT_EVENT_WIDGET, TODAY_WIDGET], chores: [CHORES_WIDGET], everyWrite: [] }
 
 /** The native module, or null when this build does not contain it (Expo Go, Android, web, tests). */
 export function widgetFileModule(): WidgetFileModule | null {

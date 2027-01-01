@@ -5,8 +5,8 @@ import { join, resolve } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 /**
- * Runs the writer of the app and the reader of the widgets on one folder, prints what the calendar widgets show of each
- * fixture and compares it with fixtures/<name>.shown.txt, and checks that the widgets compile for iOS 17.
+ * Runs the writer of the app and the reader of the widgets on one folder, prints what the widgets show of each fixture
+ * and compares it with fixtures/<name>.shown.txt, and checks that the widgets compile for iOS 17.
  *
  * THIS NEEDS A MAC WITH XCODE, AND CI HAS NONE. There the tests are skipped, and a green CI says nothing about them. Run
  * this file on a Mac after each change of a Swift file in ios/ or target/:
@@ -23,6 +23,13 @@ func file(builtAt: Int, _ more: String = "", card: String = #"{"kind":"next","la
   #"{"version":1,"builtAt":"# + "\\(builtAt)" + #","until":2000000000,"# + more
     + #""events":[{"title":"A","lead":"B","time":"C","color":null,"say":"D","link":"skylite:///event/1"}],"states":[{"from":1,"day":"E","dayLink":"F","note":null,"unread":null,"card":"# + card + "," + lists
     + #","more":0,"after":"# + after + "}]}"
+}
+
+let row = #"{"name":"A","mark":"A","color":null,"done":1,"total":2,"say":"S","link":"L"}"#
+
+/// One chore day of the builder's shape.
+func day(_ from: Int = 1, rows: String = "[" + row + "]", more: Int = 0, text: String = "null") -> String {
+  #"{"from":"# + "\\(from)" + #","note":"N","rows":"# + rows + #","more":"# + "\\(more)" + #","text":"# + text + #","link":"L"}"#
 }
 
 @main struct Main {
@@ -88,6 +95,35 @@ func file(builtAt: Int, _ more: String = "", card: String = #"{"kind":"next","la
     }
     put(file(builtAt: 5, lists: #""allDay":[],"running":[],"later":[0,0]"#))
     check("an index may be twice in a list", builtAt() == 5)
+
+    // The chores are read for themselves: a fault in them is only the chore widget's (section 2.4).
+    func choreDays(_ value: String?) -> [WidgetReader.Chores]?? {
+      put(file(builtAt: 5, value.map { #""chores":"# + $0 + "," } ?? ""))
+      if case .snapshot(let snapshot) = reader.read() { return .some(snapshot.choreDays) }
+      return nil
+    }
+    func onlyChoresFail(_ value: String?) -> Bool { if case .some(.none) = choreDays(value) { return true } else { return false } }
+    check("the chores are read", choreDays("[" + day() + "," + day(2) + "]")??.map(\\.from) == [1, 2])
+    check("a day without rows says so", choreDays("[" + day(rows: "[]", text: #""No chores today""#) + "]")??.count == 1)
+    check("a file without chores still has the calendar", onlyChoresFail(nil) && onlyChoresFail("null"))
+    for (name, value) in [
+      ("not a list", "{}"),
+      ("no day", "[]"),
+      ("a row without its count", "[" + day(rows: "[" + row.replacingOccurrences(of: #""done":1,"#, with: "") + "]") + "]"),
+      ("a count that is a text", "[" + day(rows: "[" + row.replacingOccurrences(of: #""done":1"#, with: #""done":"1""#) + "]") + "]"),
+      ("more done than there are", "[" + day(rows: "[" + row.replacingOccurrences(of: #""done":1"#, with: #""done":3"#) + "]") + "]"),
+      ("fewer done than none", "[" + day(rows: "[" + row.replacingOccurrences(of: #""done":1"#, with: #""done":-1"#) + "]") + "]"),
+      ("a person without chores", "[" + day(rows: "[" + row.replacingOccurrences(of: #""done":1,"total":2"#, with: #""done":0,"total":0"#) + "]") + "]"),
+      ("fewer left out than none", "[" + day(more: -1) + "]"),
+      ("neither rows nor words", "[" + day(rows: "[]") + "]"),
+      ("days out of order", "[" + day(2) + "," + day(1) + "]"),
+      ("a day twice", "[" + day() + "," + day() + "]"),
+      ("one broken day of two", "[" + day() + #",{"from":2}]"#),
+    ] {
+      check("chores that cannot be: \\(name)", onlyChoresFail(value))
+    }
+    put(file(builtAt: 5, #""chores":["# + day() + "],", lists: #""allDay":[1],"running":[],"later":[]"#))
+    check("good chores do not save a broken file", reader.read() == .nothing)
 
     put(file(builtAt: 5))
     try files.setAttributes([.posixPermissions: 0], ofItemAtPath: path.path)
@@ -219,6 +255,65 @@ func timeline() {
   check("the gallery shows an invented day with something in each size", sample.small.line != nil && sample.medium(rows: 2).rows.count == 2 && sample.large(allDay: 3, rows: 8, next: 4).next != nil)
 }
 
+func person(_ name: String, _ done: Int, _ total: Int) -> WidgetReader.ChoreRow {
+  .init(name: name, mark: name, color: nil, done: done, total: total, say: "\\(name) \\(done)/\\(total)", link: "")
+}
+
+/// A file whose chore days begin at these instants; the note of each is its number.
+func choreFile(_ froms: [Double], until: Double) -> WidgetReader.Result {
+  let days = froms.enumerated().map { i, from in
+    WidgetReader.Chores(from: from, note: "\\(i)", rows: [person("A", min(i, 9), 9)], more: 0, text: nil, link: "")
+  }
+  let file = snapshot([froms[0]], until: until)
+  return .snapshot(.init(version: 1, builtAt: file.builtAt, until: until, events: file.events, states: file.states, chores: .init(days)))
+}
+
+func notes(_ plan: ChorePlan) -> [String] {
+  plan.entries.map { entry in
+    switch entry.moment {
+    case .day(let day): return day.note
+    case .old: return "old"
+    case .nothing: return "nothing"
+    case .hidden: return "hidden"
+    }
+  }
+}
+
+func chores() {
+  let start = 1_000_000.0, hour = 3600.0
+  // Written in the afternoon: the midnights are 8, 32, ... 152 hours later.
+  let nights = [start] + (0..<6).map { start + (8 + 24 * Double($0)) * hour }
+  let until = start + 176 * hour, week = choreFile(nights, until: until)
+
+  let first = ChorePlan.of(week, now: start)
+  check("an entry for each chore day and one for the end", notes(first) == ["0", "1", "2", "3", "4", "5", "6", "old"] && first.entries.map(\\.at) == nights + [until])
+  check("iOS is asked within a day", first.again == start + 24 * hour)
+  let late = ChorePlan.of(week, now: nights[3] + hour)
+  check("asked late, the day is that of now, never an earlier one", notes(late) == ["3", "4", "5", "6", "old"] && late.entries[0].at == nights[3] + hour)
+  check("a day begins at its midnight", notes(ChorePlan.of(week, now: nights[1])).first == "1" && notes(ChorePlan.of(week, now: nights[1] - 1)).first == "0")
+  let last = ChorePlan.of(week, now: nights[6])
+  check("near the end nothing more is asked", notes(last) == ["6", "old"] && last.again == nil)
+  check("at its end the file says nothing any more", notes(ChorePlan.of(week, now: until)) == ["old"])
+  check("a clock before the file shows its first day", notes(ChorePlan.of(week, now: start - hour)).first == "0")
+  check("no file: asks to open the app", notes(ChorePlan.of(.nothing, now: start)) == ["nothing"] && ChorePlan.of(.nothing, now: start).again == nil)
+  check("a file without chores is no file for this widget", notes(ChorePlan.of(.snapshot(snapshot([start], until: until)), now: start)) == ["nothing"])
+  check("not readable yet: again in an hour", notes(ChorePlan.of(.unreadable, now: start)) == ["hidden"] && ChorePlan.of(.unreadable, now: start).again == start + hour)
+  let many = ChorePlan.of(choreFile((0..<100).map { start + Double($0) * hour }, until: start + 200 * hour), now: start)
+  check("at most 40 entries, whatever the file says", many.entries.count == 40 && notes(many).last == "old")
+
+  let people = (1...7).map { person("P\\($0)", $0 == 1 ? 5 : 2, 5) }
+  let full = ChoreDay(note: "N", rows: people, more: 3, link: "")
+  check("small lists three and counts the rest", full.list(ChoreDay.smallRows).rows == Array(people.prefix(3)) && full.list(ChoreDay.smallRows).hidden == 7)
+  check("medium four, large eight", full.list(ChoreDay.mediumRows).hidden == 6 && full.list(ChoreDay.largeRows).rows == people && full.list(ChoreDay.largeRows).hidden == 3)
+  check("the count is said in numbers, and all done has its mark", people[0].count == "5 of 5" && people[0].isDone && people[1].count == "2 of 5" && !people[1].isDone)
+  check("the bar is as full as the count", people[0].share == 1 && people[1].share == 0.4)
+  check("VoiceOver reads each row, the rest and the time", full.say(full.list(2)) == ["P1 5/5", "P2 2/5", "+ 8 more", "N"])
+  let none = ChoreDay(WidgetReader.Chores(from: 0, note: "N", rows: [], more: 0, text: "No chores today", link: ""))
+  check("a day without chores says the words of the file", none.calm == "No chores today" && none.say(none.list(3)) == ["No chores today", "N"])
+  check("a number too large does not end the process", ChoreDay(note: "", rows: people, more: Int.max, link: "").list(1).hidden > 0)
+  check("the gallery shows invented people, one of them done", ChoreDay.sample.list(ChoreDay.smallRows).rows.count == 3 && ChoreDay.sample.rows.contains(where: \\.isDone))
+}
+
 // What each size shows of a file, as text.
 
 func text(_ line: WidgetDay.Line) -> String { "\\(line.lead) | \\(line.title) | \\(line.time)" }
@@ -242,9 +337,32 @@ func show(_ day: WidgetDay) {
   }
 }
 
+/// What the chore widget shows of a file, as text: every day of the timeline, and how many rows each size has room for.
+func showChores(_ read: WidgetReader.Result, builtAt: Double) {
+  let plan = ChorePlan.of(read, now: builtAt)
+  print("chores:")
+  for entry in plan.entries {
+    let at = "at +\\(Int(entry.at - builtAt)) s"
+    switch entry.moment {
+    case .day(let day):
+      print("\\(at) [\\(day.note)]\\(day.calm.map { " (\\($0))" } ?? "") -> \\(day.link)")
+      for row in day.list(ChoreDay.largeRows).rows { print("  \\(row.mark ?? "-") \\(row.name): \\(row.count)\\(row.isDone ? " ✓" : "") -> \\(row.link)") }
+      let sizes = [("small", ChoreDay.smallRows), ("medium", ChoreDay.mediumRows), ("large", ChoreDay.largeRows)]
+      print("  " + sizes.map { name, limit in "\\(name) \\(day.list(limit).rows.count) +\\(day.list(limit).hidden)" }.joined(separator: ", "))
+    case .old: print("\\(at) (\\(WidgetWords.update))")
+    case .nothing: print("\\(at) (\\(WidgetWords.fill))")
+    case .hidden: print("\\(at) -")
+    }
+  }
+  print("again: \\(plan.again.map { "+\\(Int($0 - builtAt)) s" } ?? "not by itself")")
+}
+
 @main struct Main {
   static func main() throws {
-    guard CommandLine.arguments.count > 1 else { return timeline() }
+    guard CommandLine.arguments.count > 1 else {
+      timeline()
+      return chores()
+    }
     let data = try Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[1]))
     let read = WidgetReader.parse(data)
     guard case .snapshot(let snapshot) = read else { return print("not usable") }
@@ -261,6 +379,7 @@ func show(_ day: WidgetDay) {
     print("again: \\(plan.again.map { "+\\(Int($0 - snapshot.builtAt)) s" } ?? "not by itself")")
     let end = WidgetPlan.of(read, now: snapshot.until)
     print("at the end of the file: \\(end.entries.map { $0.moment == .old ? WidgetWords.update : "?" }.joined())")
+    showChores(read, builtAt: snapshot.builtAt)
   }
 }
 `
@@ -297,17 +416,17 @@ describe.skipIf(!mac)(mac ? 'the file between app and widgets, on this Mac' : 't
       return execFileSync(bin, { encoding: 'utf8', timeout: 60_000 }).trim().split('\n')
     })
     expect(lines.filter((line) => !line.startsWith('ok '))).toEqual([])
-    expect(lines).toHaveLength(37)
+    expect(lines).toHaveLength(53)
   }, 120_000)
 })
 
-const READER = ['target/WidgetReader.swift', 'target/WidgetContent.swift']
+const READER = ['target/WidgetReader.swift', 'target/WidgetContent.swift', 'target/ChoreContent.swift']
 const fixtures = readdirSync(path('fixtures'), { recursive: true })
   .map(String)
   .filter((file) => file.endsWith('.snapshot.json'))
   .map((file) => file.slice(0, -'.snapshot.json'.length))
 
-describe.skipIf(!mac)(mac ? 'what the calendar widgets show, on this Mac' : 'what the calendar widgets show: skipped, needs a Mac', () => {
+describe.skipIf(!mac)(mac ? 'what the widgets show, on this Mac' : 'what the widgets show: skipped, needs a Mac', () => {
   let dir = ''
   const run = (...args: string[]) => execFileSync(join(dir, 'shown'), args, { encoding: 'utf8', timeout: 60_000 })
 
@@ -321,7 +440,7 @@ describe.skipIf(!mac)(mac ? 'what the calendar widgets show, on this Mac' : 'wha
   it('has the entries, the next request and the links of section 4.2, whatever the file says', () => {
     const lines = run().trim().split('\n')
     expect(lines.filter((line) => !line.startsWith('ok '))).toEqual([])
-    expect(lines).toHaveLength(36)
+    expect(lines).toHaveLength(55)
   })
 
   // After a change that is meant to change them: UPDATE_FIXTURES=1 npx vitest run modules/openslate-widgets, then read the difference.
@@ -334,13 +453,13 @@ describe.skipIf(!mac)(mac ? 'what the calendar widgets show, on this Mac' : 'wha
 })
 
 // Pictures of the views, to be looked at: WIDGET_PICTURES=<folder> with a simulator booted (pictures/Pictures.swift).
-describe.runIf(simulator && process.env.WIDGET_PICTURES)('pictures of the calendar widgets', () => {
+describe.runIf(simulator && process.env.WIDGET_PICTURES)('pictures of the widgets', () => {
   it('are drawn into the folder', () => {
     const out = resolve(process.env.WIDGET_PICTURES!)
     mkdirSync(out, { recursive: true })
     inFolder((dir) => {
       const bin = join(dir, 'pictures')
-      const sources = [...READER, 'target/CalendarViews.swift', 'pictures/Pictures.swift'].map(path)
+      const sources = [...READER, 'target/SharedViews.swift', 'target/CalendarViews.swift', 'target/ChoreViews.swift', 'pictures/Pictures.swift'].map(path)
       execFileSync('xcrun', ['--sdk', 'iphonesimulator', 'swiftc', '-parse-as-library', '-target', simulatorTarget, '-module-cache-path', join(dir, 'cache'), '-o', bin, ...sources], { stdio: 'pipe' })
       execFileSync('xcrun', ['simctl', 'spawn', 'booted', bin, path('fixtures'), out], { stdio: 'pipe', timeout: 180_000 })
     })

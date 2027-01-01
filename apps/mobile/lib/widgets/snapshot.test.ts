@@ -734,7 +734,7 @@ describe('the fixtures that the widget reader also reads', () => {
     .map((f) => f.slice(0, -'.input.json'.length))
 
   it('are there', () => {
-    expect(names.sort()).toEqual(['all-day', 'clock-change', 'crowded', 'empty', 'partial-24h', 'usual'])
+    expect(names.sort()).toEqual(['all-day', 'chores', 'chores-many', 'clock-change', 'crowded', 'empty', 'partial-24h', 'usual'])
   })
 
   it.each(names)('%s', (name) => {

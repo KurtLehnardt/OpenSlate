@@ -1,7 +1,7 @@
 import SwiftUI
 import WidgetKit
 
-/// Draws the calendar widgets from the fixtures into PNG sheets, to be looked at. Run by ../swift.test.ts in a booted
+/// Draws the widgets from the fixtures into PNG sheets, to be looked at. Run by ../swift.test.ts in a booted
 /// simulator: WIDGET_PICTURES=<folder> npx vitest run modules/openslate-widgets/swift.test.ts
 /// It draws the views of ../target with the sizes and margins of a Home Screen. The tinted and clear looks are imitated
 /// (white content on a colour or a wallpaper): only a device shows what iOS does with them.
@@ -51,18 +51,45 @@ private struct Widget<Content: View>: View {
   }
 }
 
+private struct ChoreScene {
+  let name: String
+  let moment: ChoreMoment
+}
+
+/// One line of a sheet: the three sizes of one widget family at one instant.
+private struct Line {
+  let name: String
+  let small: AnyView
+  let medium: AnyView
+  let large: AnyView
+
+  init(_ scene: Scene) {
+    name = scene.name
+    small = AnyView(NextEventView(moment: scene.moment))
+    medium = AnyView(TodayView(moment: scene.moment, large: false))
+    large = AnyView(TodayView(moment: scene.moment, large: true))
+  }
+
+  init(_ scene: ChoreScene) {
+    name = scene.name
+    small = AnyView(ChoresView(moment: scene.moment, size: .small))
+    medium = AnyView(ChoresView(moment: scene.moment, size: .medium))
+    large = AnyView(ChoresView(moment: scene.moment, size: .large))
+  }
+}
+
 private struct Sheet: View {
   let look: Look
-  let scenes: [Scene]
+  let lines: [Line]
 
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
-      ForEach(scenes.indices, id: \.self) { i in
-        Text("\(look.name): \(scenes[i].name)").font(.system(size: 11)).foregroundStyle(.white)
+      ForEach(lines.indices, id: \.self) { i in
+        Text("\(look.name): \(lines[i].name)").font(.system(size: 11)).foregroundStyle(.white)
         HStack(alignment: .top, spacing: 10) {
-          widget(look.device.small) { NextEventView(moment: scenes[i].moment) }
-          widget(look.device.medium) { TodayView(moment: scenes[i].moment, large: false) }
-          widget(look.device.large) { TodayView(moment: scenes[i].moment, large: true) }
+          widget(look.device.small) { lines[i].small }
+          widget(look.device.medium) { lines[i].medium }
+          widget(look.device.large) { lines[i].large }
         }
       }
     }
@@ -114,6 +141,28 @@ private struct Sheet: View {
       Scene(name: "not readable yet", moment: .hidden),
     ]
 
+    func chores(_ name: String, day index: Int = 0) throws -> ChoreMoment {
+      guard let days = try file(name).choreDays, days.indices.contains(index) else { throw CocoaError(.fileReadCorruptFile) }
+      return .day(ChoreDay(days[index]))
+    }
+    let done = try file("chores").choreDays.flatMap { days in
+      days.first.map { day in ChoreDay(note: day.note, rows: day.rows.filter(\.isDone), link: day.link) }
+    }
+    let third: [ChoreScene] = try [
+      ChoreScene(name: "chores: usual", moment: chores("usual")),
+      ChoreScene(name: "chores: full, long name, two figures", moment: chores("chores")),
+      ChoreScene(name: "chores: more people than rows", moment: chores("chores-many")),
+      ChoreScene(name: "chores: all done", moment: done.map(ChoreMoment.day) ?? .nothing),
+      ChoreScene(name: "chores: gallery sample", moment: .day(ChoreDay.sample)),
+    ]
+    let fourth: [ChoreScene] = try [
+      ChoreScene(name: "chores: the next day", moment: chores("chores", day: 1)),
+      ChoreScene(name: "chores: none today", moment: chores("empty")),
+      ChoreScene(name: "chores: file has ended", moment: .old),
+      ChoreScene(name: "chores: no file", moment: .nothing),
+      ChoreScene(name: "chores: not readable yet", moment: .hidden),
+    ]
+
     let looks = [
       Look(name: "light"),
       Look(name: "dark", scheme: .dark),
@@ -126,8 +175,8 @@ private struct Sheet: View {
       Look(name: "locked (privacy)", redacted: true),
     ]
     for look in looks {
-      for (part, scenes) in [("1", first), ("2", second)] {
-        let renderer = ImageRenderer(content: Sheet(look: look, scenes: scenes))
+      for (part, lines) in [("1", first.map(Line.init)), ("2", second.map(Line.init)), ("chores-1", third.map(Line.init)), ("chores-2", fourth.map(Line.init))] {
+        let renderer = ImageRenderer(content: Sheet(look: look, lines: lines))
         renderer.scale = 2
         guard let png = renderer.uiImage?.pngData() else { throw CocoaError(.fileWriteUnknown) }
         try png.write(to: out.appendingPathComponent("\(look.name.replacingOccurrences(of: " ", with: "-").filter { $0 != "(" && $0 != ")" })-\(part).png"))

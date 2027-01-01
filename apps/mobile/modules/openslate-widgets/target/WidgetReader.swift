@@ -10,7 +10,7 @@ struct WidgetReader {
   /// The one version that this build understands.
   static let version = 1
 
-  /// What the calendar widgets read of the file. Other fields, such as `chores`, are passed over.
+  /// What the widgets read of the file. A field that none of them knows is passed over.
   struct Snapshot: Decodable, Equatable {
     let version: Int
     /// Seconds since 1970, as `until` and `from`.
@@ -18,6 +18,12 @@ struct WidgetReader {
     let until: Double
     let events: [Event]
     let states: [State]
+    /// The part that only the chore widget draws. Nil without one.
+    var chores: Part<[Chores]>? = nil
+
+    /// The chores of each day of the file. Nil when the file has none that can be used: only the chore widget is then
+    /// without a file, and the calendar widgets go on (section 2.4).
+    var choreDays: [Chores]? { chores?.value.flatMap { Self.areWhole($0) ? $0 : nil } }
 
     /// Nil for an index that the file does not have.
     func event(_ index: Int) -> Event? { events.indices.contains(index) ? events[index] : nil }
@@ -30,6 +36,51 @@ struct WidgetReader {
           return used.allSatisfy(events.indices.contains)
         }
     }
+
+    /// False for days that the builder cannot have written: none, out of order, one with neither a row nor the words for
+    /// that, or a count that cannot be.
+    static func areWhole(_ days: [Chores]) -> Bool {
+      !days.isEmpty
+        && zip(days, days.dropFirst()).allSatisfy { $0.from < $1.from }
+        && days.allSatisfy { day in
+          day.more >= 0 && (!day.rows.isEmpty || day.text != nil)
+            && day.rows.allSatisfy { $0.total > 0 && $0.done >= 0 && $0.done <= $0.total }
+        }
+    }
+  }
+
+  /// A part of the file that is read for itself: when it cannot be read, the rest of the file stays.
+  struct Part<Value: Decodable & Equatable>: Decodable, Equatable {
+    let value: Value?
+    init(_ value: Value) { self.value = value }
+    init(from decoder: any Decoder) { value = try? Value(from: decoder) }
+  }
+
+  /// One person's chores on one day, or those of "Anyone".
+  struct ChoreRow: Decodable, Equatable {
+    let name: String
+    /// The letter in the circle; nil for "Anyone".
+    let mark: String?
+    /// "#RRGGBB", or nil for the accent of the widget.
+    let color: String?
+    let done: Int
+    let total: Int
+    let say: String
+    let link: String
+  }
+
+  /// The chores of one day.
+  struct Chores: Decodable, Equatable {
+    let from: Double
+    /// "As of 3:40 PM", or "As of Tuesday".
+    let note: String
+    let rows: [ChoreRow]
+    /// People who have chores and no row.
+    let more: Int
+    /// "No chores today" without rows.
+    let text: String?
+    /// The chore wall.
+    let link: String
   }
 
   /// One event as one line says it. All of it is finished text.
