@@ -15,7 +15,10 @@ describe('the privacy policy and what is shared', () => {
 
   it('says how long it waits, and where', () => {
     const stored = line('- **What you share to OpenSlate from another app:**')
-    expect(stored).toContain('for seven days at most')
+    // Nothing of ours runs by itself, so no text may promise that it is gone after seven days.
+    const removed = 'older than seven days is deleted the next time the app or its share sheet runs'
+    for (const text of [stored, line('| 2027-01-01 | iPhone and iPad app, only in versions with the share sheet'), read('apps/mobile/store/app-privacy.md')]) expect(text).toContain(removed)
+    for (const path of ['PRIVACY.md', 'apps/mobile/store/app-privacy.md']) expect(read(path)).not.toContain('seven days at most')
     expect(swift('ios/SharedItems.swift')).toContain('static let maxAge = 7 * 24 * 60 * 60 * 1000')
     expect(stored).toContain('not in device backups')
     expect(swift('ios/SharedItems.swift')).toContain('try Self.keepOutOfBackups(root)')

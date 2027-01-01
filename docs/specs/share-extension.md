@@ -24,7 +24,7 @@ Everything is in `Library/Application Support/shared-items` of the App Group, be
 - The extension makes `draft-<name>` and renames it when everything is in it, so the app never sees a part of an item. The names sort by time.
 - The folder has complete file protection: nobody reads it while the device is locked. It is not in device backups.
 - At most 20 items wait. The 21st is refused with "Open OpenSlate first. What you shared before is still waiting there."
-- An item expires after seven days, also when its time lies ahead because the clock was set back. A draft that iOS ended goes after an hour. Both are deleted the next time the extension or the app looks.
+- An item expires after seven days, also when its time lies ahead because the clock was set back. A draft that iOS ended goes after an hour. Both are deleted the next time the extension or the app looks. Nothing runs by itself, so an item can lie there for longer, and no text may promise "seven days at most".
 
 `modules/openslate-share/ios/SharedItems.swift` is the only code for this folder. The plugin compiles the one file into the app and into the extension.
 
