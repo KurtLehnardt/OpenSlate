@@ -36,17 +36,17 @@ The maintainer reads every issue and replies there.
   OpenSlate", "What's on today in OpenSlate" and "What's for dinner in
   OpenSlate". All phrases are in More > Tasks & meals > Siri. An event is read
   back to you and added only after you say yes.
-- **Siri on iOS 27 does not know these phrases. What can I do?** On iOS 27 or
+- **Siri on iOS 27 may not know these phrases. What can I do?** On iOS 27 or
   later, make a shortcut of your own:
 
   1. In the Shortcuts app, tap +, then rename "New Shortcut" to "Pantry time".
   2. Tap "Add Action", search for "OpenSlate" and choose "Add to Groceries".
      Leave "Items" empty and tap "Done".
   3. Say "Run Pantry time", without "OpenSlate".
-- **What does a HomePod need for Siri?** It uses your iPhone. Keep both on the
-  same Wi-Fi, set My Location to the iPhone, and have OpenSlate on it. In the
-  Home app, turn on Recognize My Voice and Personal Content (or Personal
-  Requests).
+- **What does a HomePod need for Siri?** It uses your iPhone or iPad, which
+  needs OpenSlate and the same Wi-Fi. Set My Location to it: Settings > your
+  name > Find My > My Location. In the Home app, turn on Recognize My Voice and
+  Personal Content (or Personal Requests).
 - **Can I use Alexa?** For events, through a calendar that both sides know: a
   Google, Apple or Microsoft calendar. In More > Calendars & weather > Alexa,
   choose the calendar that new events go to. OpenSlate then shows all events of

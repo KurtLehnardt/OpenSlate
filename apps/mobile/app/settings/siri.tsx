@@ -34,7 +34,7 @@ export default function SiriSettingsScreen() {
           </Text>
           {ownShortcut ? (
             <View style={[styles.card, styles.ownShortcut]}>
-              <Text style={styles.body}>Siri on this iOS may not know the phrases below. Make a shortcut of your own instead:</Text>
+              <Text style={styles.body}>Siri may not know the phrases below. Make a shortcut of your own instead:</Text>
               {OWN_SHORTCUT_STEPS.map((step, index) => (
                 <Text key={step} style={styles.body}>{`${index + 1}. ${step}`}</Text>
               ))}
@@ -71,7 +71,7 @@ export default function SiriSettingsScreen() {
           </Text>
           <View style={styles.card}>
             <Text style={styles.body}>
-              HomePod uses your iPhone. Keep both on the same Wi-Fi, set My Location to the iPhone, and have OpenSlate on it.
+              HomePod uses your iPhone or iPad, which needs OpenSlate and the same Wi-Fi. Set My Location to it: Settings &gt; your name &gt; Find My &gt; My Location.
             </Text>
             <Text style={styles.body}>In the Home app, turn on Recognize My Voice and Personal Content (or Personal Requests).</Text>
           </View>
