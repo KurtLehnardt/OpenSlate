@@ -451,14 +451,15 @@ private struct MediumLayout: View {
     // With nothing to put on the card, the words about the unread calendar take its place.
     let alone = content.card == nil && day.calm == nil
     VStack(alignment: .leading, spacing: 5) {
+      // With too little width the heading shrinks first, then the note. The count is never cut.
       HStack(alignment: .firstTextBaseline, spacing: 8) {
         Heading(day.title).layoutPriority(1)
         Spacer(minLength: 0)
         if let note = day.note {
-          Text(note).font(.caption2).foregroundStyle(colors.secondary).lineLimit(1).minimumScaleFactor(0.7)
+          Text(note).font(.caption2).foregroundStyle(colors.secondary).lineLimit(1).minimumScaleFactor(0.7).layoutPriority(2)
         }
         // "+ 2 more" counts events of today, so it never stands under the next day.
-        if content.rows.isEmpty { More(content.hidden) }
+        if content.rows.isEmpty { More(content.hidden).fixedSize().layoutPriority(3) }
       }
       HStack(alignment: .top, spacing: 8) {
         if alone {
