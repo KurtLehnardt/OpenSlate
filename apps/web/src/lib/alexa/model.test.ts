@@ -1,6 +1,6 @@
 /**
  * The interaction model that is pasted into the Alexa developer console (alexa/interaction-model.en-US.json): the rules of
- * Amazon that can be checked here (docs/specs/smart-home.md, sources 59 and 61), and that skill.ts knows every intent.
+ * Amazon that can be checked here (docs/specs/smart-home.md, sources 61 and 62), and that skill.ts knows every intent.
  */
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'

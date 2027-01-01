@@ -1,9 +1,9 @@
 # shellcheck shell=bash
 #
-# What ios-device-install.sh checks and changes in the generated project and in
-# the signed app. It is sourced, never run. It builds, signs and installs
-# nothing, so apps/mobile/lib/ios-install-checks.test.ts can run it on made-up
-# files (on a Mac: it needs plutil).
+# What ios-device-install.sh checks and changes in the generated project, in the
+# build folder and in the signed app. It is sourced, never run. It builds, signs
+# and installs nothing, so apps/mobile/lib/ios-install-checks.test.ts can run it
+# on made-up files (on a Mac: it needs plutil).
 #
 # The caller defines die and fail_with_log, and sets OPENSLATE_ICLOUD_SYNC,
 # OPENSLATE_WIDGETS, OPENSLATE_SHARE, EXPECTED_ICLOUD_CONTAINER,
@@ -155,6 +155,28 @@ check_hard_links() {
     if grep -q "/$framework\.framework/" <<<"$links"; then
       die "$app links $framework hard, which exists from iOS $since on, so an older system would stop the app at launch."
     fi
+  done
+}
+
+# Deletes the two products of an earlier build that keep Xcode from training the
+# phrases for Siri again. When the build number does not change, it writes
+# Metadata.appintents anew but skips the training, and the app would lack the
+# phrases (check_siri_phrases). Everything after the build folder is literal
+# text, so that an empty variable cannot widen what is deleted.
+remove_old_siri_products() {
+  [[ -n "${DERIVED_DATA:-}" ]] || die "the build folder (DERIVED_DATA) is empty, so nothing was deleted."
+  rm -rf "$DERIVED_DATA/Build/Intermediates.noindex/OpenSlate.build/Release-iphoneos/OpenSlate.build/ssu" \
+    "$DERIVED_DATA/Build/Products/Release-iphoneos/OpenSlate.app" \
+    || die "could not delete the old products in $DERIVED_DATA. Delete that folder and run this script again."
+}
+
+# Whether the built app holds the trained phrases for Siri. Without them Siri has
+# no model of the phrases. Every build of this app has App Shortcuts, so Xcode
+# writes both files. $1: the app, $2: the log of the build.
+check_siri_phrases() {
+  local app="$1" log="$2" file
+  for file in Metadata.appintents/root.ssu.yaml Metadata.appintents/nlu/nlu.lzfse; do
+    [[ -s "$app/$file" ]] || die "$app lacks $file, so Siri would not know the phrases of OpenSlate. Nothing was installed. Delete the build folder $DERIVED_DATA and run this script again. If it stops here again, search $log for AppIntentsSSUTraining, the step that writes these files. Xcode 27.1 and 27.2 write both (xcode-select -p shows which Xcode is used)."
   done
 }
 
