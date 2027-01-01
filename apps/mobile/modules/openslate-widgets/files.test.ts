@@ -125,6 +125,15 @@ describe('openslate-widgets native files', () => {
     for (const line of family) expect(line).toContain('.privacySensitive()')
   })
 
+  // swift.test.ts draws the pictures only on request; this mistake cut the sentences at large text.
+  it('the notices are given the height of the widget, so that they can choose what fits', () => {
+    const views = read('target/CalendarViews.swift')
+    const notice = views.slice(views.indexOf('private struct Notice'), views.indexOf('struct NextEventView'))
+    expect(notice).toContain('Fitting(')
+    // The words themselves keep their full height; nothing around the choice does.
+    expect(notice.match(/\.fixedSize\(/g)).toHaveLength(1)
+  })
+
   it('the sentences of the widgets are those of the specification', () => {
     const content = read('target/WidgetContent.swift')
     const spec = read('../../../../docs/specs/widgets.md')

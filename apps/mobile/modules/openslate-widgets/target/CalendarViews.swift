@@ -39,10 +39,12 @@ struct WidgetColors: DynamicProperty {
 }
 
 /// The first of the layouts that fits in the height. Lines are left out first; only then does the text stop growing.
+/// Nothing around it may fix its height (`fixedSize`): it would not learn the height and always take the first.
 private struct Fitting<Option, Content: View>: View {
   let options: [Option]
   /// Tried only when none of `options` fits, however small the text.
   var otherwise: [Option] = []
+  var alignment = Alignment.topLeading
   @ViewBuilder let content: (Option) -> Content
 
   private let largest: [DynamicTypeSize] = [.accessibility5, .accessibility2, .xxxLarge, .xLarge, .large]
@@ -57,7 +59,7 @@ private struct Fitting<Option, Content: View>: View {
         content(otherwise[i - largest.count * options.count]).dynamicTypeSize(...DynamicTypeSize.large)
       }
     }
-    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: alignment)
   }
 }
 
@@ -306,15 +308,13 @@ private struct Notice: View {
     let words = moment == .old ? WidgetWords.update : moment == .nothing ? WidgetWords.fill : nil
     VStack(spacing: 6) {
       if let words {
-        Fitting(options: [true, false]) { symbol in
+        Fitting(options: [true, false], alignment: .center) { symbol in
           VStack(spacing: 6) {
             if symbol { Image(systemName: "calendar").font(.title2).accessibilityHidden(true) }
             Text(words).font(.subheadline).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
           }
           .frame(maxWidth: .infinity)
         }
-        .frame(maxHeight: .infinity, alignment: .center)
-        .fixedSize(horizontal: false, vertical: true)
       } else {
         Text(verbatim: "–").font(.title3).accessibilityLabel(WidgetWords.hidden)
       }
