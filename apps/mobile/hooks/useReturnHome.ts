@@ -18,6 +18,11 @@ export function useOnReturnHome(onReturn: () => void): void {
   }, [onReturn])
 }
 
+let dialogWatch: DialogWatch | null = null
+
+/** Whether a system alert or action sheet is open. iOS draws them itself, so presentation.isBlocked() does not know them. */
+export const isDialogOpen = (): boolean => dialogWatch?.isOpen() === true
+
 let links = 0
 
 /**
@@ -63,10 +68,10 @@ export function useReturnHome({ covered, sleeping, ready }: { covered: boolean; 
   const dialogs = useRef<DialogWatch | null>(null)
   useEffect(() => {
     const watch = watchDialogs({ Alert, ActionSheetIOS } as unknown as DialogApis)
-    dialogs.current = watch
+    dialogs.current = dialogWatch = watch
     return () => {
       watch.stop()
-      dialogs.current = null
+      dialogs.current = dialogWatch = null
     }
   }, [])
 

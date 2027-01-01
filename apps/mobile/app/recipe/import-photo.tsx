@@ -5,6 +5,7 @@ import { LongTextField } from '../../components/ui/LongTextField'
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router'
 import { MIN_TAP_TARGET, spacing, useAppTheme, type Palette } from '../../theme'
 import { useAnnounce } from '../../hooks/useAnnounce'
+import { useSharedItem } from '../../hooks/useSharedItem'
 import { usePhotoProvider } from '../../hooks/usePhotoProvider'
 import { PREPARING_PHOTOS, useSendPhotos } from '../../hooks/useSendPhotos'
 import { SendPhotoSheets } from '../../components/ai/SendPhotoSheets'
@@ -14,6 +15,7 @@ import { PageStrip } from '../../components/recipes/PageStrip'
 import { clearPendingDraft, hasPendingDraft, setPendingDraft } from '../../lib/recipe-import/draft'
 import { draftFromCopy, draftFromText, type ImportDraft } from '../../lib/recipe-import/review'
 import { READ_WITH_HINT, addAgainText, endedText, noRecipeText, readWithLabel, readerName, readingWithText } from '../../lib/recipe-import/service-words'
+import type { PickedPicture } from '../../lib/media-limits'
 import type { PhotoSource } from '../../lib/recipe-import/photo-flow'
 import {
   MAX_PHOTO_PAGES,
@@ -38,6 +40,8 @@ import {
  * background or the screen closes. A parent sees and approves the pages
  * (hooks/useSendPhotos.ts), all of them go out in one request, and the answer
  * opens the same form. Until then, and when it fails, the text of the device stays.
+ *
+ * Pictures that were shared from another app come in as if they had been chosen here.
  */
 export default function ImportPhotoScreen() {
   const { host } = useLocalSearchParams<{ host?: string }>()
@@ -113,6 +117,28 @@ export default function ImportPhotoScreen() {
     return () => app.remove()
   }, [session])
 
+  const addPages = async (photos: readonly PickedPicture[]) => {
+    const single = pages.length === 0 && photos.length === 1
+    const left = session.add(photos)
+    if (left > 0) setMessage(`A recipe can have up to ${MAX_PHOTO_PAGES} pages. ${left === 1 ? '1 photo was' : `${left} photos were`} left out.`)
+    // One photo is the usual case: its text comes without another tap, and further pages can follow.
+    if (single) {
+      await session.readWaiting()
+      if (mounted.current) updateBox()
+    }
+  }
+
+  useSharedItem('pictures', async ({ files }) => {
+    running.current = true
+    setBusy(true)
+    try {
+      await addPages(files.map((uri) => ({ uri })))
+    } finally {
+      running.current = false
+      if (mounted.current) setBusy(false)
+    }
+  })
+
   const pickPages = async (source: PhotoSource) => {
     if (running.current) return
     running.current = true
@@ -128,14 +154,7 @@ export default function ImportPhotoScreen() {
           session.replace(replacing, result.photos[0])
           discardPagePhotos(result.photos.slice(1))
         } else {
-          const single = pages.length === 0 && result.photos.length === 1
-          const left = session.add(result.photos)
-          if (left > 0) setMessage(`A recipe can have up to ${MAX_PHOTO_PAGES} pages. ${left === 1 ? '1 photo was' : `${left} photos were`} left out.`)
-          // One photo is the usual case: its text comes without another tap, and further pages can follow.
-          if (single) {
-            await session.readWaiting()
-            if (mounted.current) updateBox()
-          }
+          await addPages(result.photos)
         }
         if (mounted.current) setReplacing(null)
       } else if (result.kind !== 'cancelled') {
