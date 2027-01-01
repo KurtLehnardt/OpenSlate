@@ -50,7 +50,7 @@ Everything is in `Library/Application Support/shared-items` of the App Group, be
 | Pictures | 6, each at most 100 MB and 110 megapixels before | |
 | A saved picture | JPEG, longest side 3072 pixels, at most 20 MB | Enough to read small print |
 
-An extension gets much less memory than an app [1]. So ImageIO makes the small picture from the file without the full one in our code, one picture after the other. Some formats can only be decoded whole inside ImageIO, which is why there is a limit in pixels; only a device shows how much memory that takes. The new JPEG has no place, no time and no camera in it.
+An extension gets much less memory than an app [1]. So ImageIO makes the small picture from the file without the full one in our code, one picture after the other. Some formats can only be decoded whole inside ImageIO, which is why there is a limit in pixels. Only a device shows how much memory that takes: on a Mac the whole process had a peak of 151 MB for a HEIC of 12 megapixels and 205 MB for a PNG of 108. This has to be measured on a device, and the limit set from it, before a store build has the extension. The new JPEG has no place, no time and no camera in it.
 
 ### 2.4 What the sheet says
 
