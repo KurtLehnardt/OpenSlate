@@ -52,7 +52,7 @@ describe('the install script uses the checks', () => {
       'check_hard_links "$app/$scheme" "$app"',
       'read_signed_entitlements "$app" "$signed_entitlements"',
       'check_icloud_entitlements "$signed_entitlements" "the signed app"',
-      'check_signed_widgets "$app" "$BUNDLE_ID" "$signed_entitlements" "$LOG_DIR"',
+      'check_signed_extensions "$app" "$BUNDLE_ID" "$signed_entitlements" "$LOG_DIR"',
       'if ! xcrun devicectl device install app',
     ].map(at)
     expect(order).toEqual([...order].sort((a, b) => a - b))
@@ -60,14 +60,27 @@ describe('the install script uses the checks', () => {
 
   it('is off by default, hands the flag to prebuild, and says before the build what signing adds to the account', () => {
     expect(install).toContain('OPENSLATE_WIDGETS="${OPENSLATE_WIDGETS:-0}"')
-    expect(install).toMatch(/^export OPENSLATE_ICLOUD_SYNC OPENSLATE_TEST_INTENT OPENSLATE_WIDGETS$/m)
+    expect(install).toContain('OPENSLATE_SHARE="${OPENSLATE_SHARE:-0}"')
+    expect(install).toMatch(/^export OPENSLATE_ICLOUD_SYNC OPENSLATE_TEST_INTENT OPENSLATE_WIDGETS OPENSLATE_SHARE$/m)
     expect(at('to your Apple developer account"')).toBeLessThan(at('if ! xcodebuild -workspace'))
   })
 
-  it('refuses a flag that is neither 0 nor 1 before it does anything', () => {
-    const run = spawnSync('bash', [join(SCRIPTS, 'ios-device-install.sh')], { encoding: 'utf8', env: { PATH: '/usr/bin:/bin', TEAM_ID: 'TEST', OPENSLATE_WIDGETS: 'yes' } as unknown as NodeJS.ProcessEnv })
+  it('knows the extensions as their plugins name them', () => {
+    const table = [...readFileSync(CHECKS, 'utf8').matchAll(/^ {2}"(\w+) (OPENSLATE_\w+) (\w+) (\w+)"$/gm)].map((m) => m.slice(1))
+    expect(table).toEqual([
+      ['OpenSlateShare', 'OPENSLATE_SHARE', 'share', 'OpenSlateShareGroup'],
+      ['OpenSlateWidgets', 'OPENSLATE_WIDGETS', 'widgets', 'OpenSlateAppGroup'],
+    ])
+    for (const [target, flag, suffix, key] of table) {
+      const plugin = readFileSync(join(import.meta.dirname, `../modules/openslate-${suffix}/app.plugin.js`), 'utf8')
+      for (const text of [`const TARGET = '${target}'`, `const GROUP_INFO_KEY = '${key}'`, `suffix: '${suffix}'`, flag]) expect(plugin).toContain(text)
+    }
+  })
+
+  it.each(['OPENSLATE_WIDGETS', 'OPENSLATE_SHARE'])('refuses %s when it is neither 0 nor 1 before it does anything', (flag) => {
+    const run = spawnSync('bash', [join(SCRIPTS, 'ios-device-install.sh')], { encoding: 'utf8', env: { PATH: '/usr/bin:/bin', TEAM_ID: 'TEST', [flag]: 'yes' } as unknown as NodeJS.ProcessEnv })
     expect(run.status).toBe(1)
-    expect(run.stderr).toContain("OPENSLATE_WIDGETS must be 0 or 1, got 'yes'")
+    expect(run.stderr).toContain(`${flag} must be 0 or 1, got 'yes'`)
     expect(run.stdout).toBe('')
   })
 
@@ -119,11 +132,11 @@ describe.skipIf(!mac)(mac ? 'the checks, on this Mac' : 'the checks: skipped, ne
   }
 
   /** Runs one line with the checks loaded, as the install script does. Gives the error, or '' when it passed. */
-  function check(line: string, { icloud = '0', widgets = '0' } = {}): string {
+  function check(line: string, { icloud = '0', widgets = '0', share = '0' } = {}): string {
     const script = `set -euo pipefail
 die() { printf 'error: %s\\n' "$*" >&2; exit 1; }
 fail_with_log() { die "$2"; }
-OPENSLATE_ICLOUD_SYNC=${icloud} OPENSLATE_WIDGETS=${widgets}
+OPENSLATE_ICLOUD_SYNC=${icloud} OPENSLATE_WIDGETS=${widgets} OPENSLATE_SHARE=${share}
 DEFAULT_BUNDLE_ID=com.openslate.app EXPECTED_ICLOUD_CONTAINER=iCloud.com.openslate.app DERIVED_DATA=/builds/dd
 source ${JSON.stringify(CHECKS)}
 ${line}
@@ -150,7 +163,7 @@ echo passed`
     })
 
     it.each<[string, string, string, Plist | null, Plist | null, RegExp]>([
-      ['a group in the app without the flag', '0', '0', appClaims(false, GROUP), null, /claims an App Group, but OPENSLATE_WIDGETS is not 1/],
+      ['a group in the app without the flag', '0', '0', appClaims(false, GROUP), null, /claims an App Group, but neither OPENSLATE_WIDGETS nor OPENSLATE_SHARE is 1/],
       ['the extension without the flag', '1', '0', appClaims(true), widgetClaims(GROUP), /exists, but OPENSLATE_WIDGETS is not 1/],
       ['no group in the app', '1', '1', appClaims(true), widgetClaims(GROUP), /OpenSlate\.entitlements has no com\.apple\.security/],
       ['another group in the app', '0', '1', appClaims(false, 'group.x'), widgetClaims(GROUP), /expected exactly/],
@@ -159,8 +172,8 @@ echo passed`
       ['weaker Data Protection', '0', '1', appClaims(false, GROUP), { ...widgetClaims(GROUP), [PROTECTION]: 'NSFileProtectionNone' }, /expected exactly NSFileProtectionComplete/],
       ['iCloud in the widgets', '1', '1', appClaims(true, GROUP), { ...widgetClaims(GROUP), ...ICLOUD }, /claims iCloud or push/],
       ['push in the widgets', '1', '1', appClaims(true, GROUP), { ...widgetClaims(GROUP), 'aps-environment': 'development' }, /claims iCloud or push/],
-      ['no widgets', '0', '1', appClaims(false, GROUP), null, /no entitlements for the app or for its widgets/],
-      ['no app', '0', '1', null, widgetClaims(GROUP), /no entitlements for the app or for its widgets/],
+      ['no widgets', '0', '1', appClaims(false, GROUP), null, /no entitlements for the app or for OpenSlateWidgets/],
+      ['no app', '0', '1', null, widgetClaims(GROUP), /no entitlements for the app or for OpenSlateWidgets/],
       ['no file at all with iCloud', '1', '0', null, null, /generated no entitlements file/],
       ['iCloud in the app without its flag', '0', '1', appClaims(true, GROUP), widgetClaims(GROUP), /OPENSLATE_ICLOUD_SYNC is not 1/],
       ['no iCloud in the app with its flag', '1', '1', appClaims(false, GROUP), widgetClaims(GROUP), /OpenSlate\/OpenSlate\.entitlements has no com\.apple\.developer\.icloud/],
@@ -205,9 +218,79 @@ echo passed`
 
     it('fails when the project has another shape', () => {
       project(false)
-      expect(check('set_bundle_identifier ios com.example.fork', { widgets: '1' })).toMatch(/identifier of the widgets/)
+      expect(check('set_bundle_identifier ios com.example.fork', { widgets: '1' })).toMatch(/identifier of OpenSlateWidgets/)
       write(PROJECT, 'nothing')
       expect(check('set_bundle_identifier ios com.example.fork')).toMatch(/could not set the bundle identifier/)
+    })
+  })
+
+  describe('the Share extension', () => {
+    const CLAIMS: Plist = { [GROUPS]: [GROUP] }
+    const SHARE = { target: 'OpenSlateShare', suffix: 'share', key: 'OpenSlateShareGroup', claims: CLAIMS }
+    const WIDGETS = { target: 'OpenSlateWidgets', suffix: 'widgets', key: 'OpenSlateAppGroup', claims: widgetClaims(GROUP) }
+    const PROJECT = 'ios/OpenSlate.xcodeproj/project.pbxproj'
+    const both: [string, { share: string; widgets: string }, (typeof SHARE)[]][] = [
+      ['alone', { share: '1', widgets: '0' }, [SHARE]],
+      ['beside the widgets', { share: '1', widgets: '1' }, [SHARE, WIDGETS]],
+    ]
+
+    const generate = (extensions: (typeof SHARE)[]) => {
+      const keys = Object.fromEntries(extensions.map(({ key }) => [key, GROUP]))
+      write(PROJECT, ['com.openslate.app', ...extensions.map(({ suffix }) => `com.openslate.app.${suffix}`)].map((id) => `PRODUCT_BUNDLE_IDENTIFIER = "${id}";\n`).join(''))
+      write('ios/OpenSlate/OpenSlate.entitlements', plist(appClaims(false, GROUP)))
+      write('ios/OpenSlate/Info.plist', plist(keys))
+      for (const { target, key, claims } of extensions) {
+        write(`ios/${target}/${target}.entitlements`, plist(claims))
+        write(`ios/${target}/${target}-Info.plist`, plist({ [key]: GROUP }))
+      }
+    }
+    const sign = (extensions: (typeof SHARE)[]) => {
+      const versions = { CFBundleShortVersionString: '1.0.0', CFBundleVersion: '700' }
+      write('OpenSlate.app/Info.plist', plist({ ...versions, ...Object.fromEntries(extensions.map(({ key }) => [key, GROUP])) }))
+      write('signed.entitlements', plist(appClaims(false, extensions.length > 0 ? GROUP : undefined)))
+      for (const { target, suffix, key, claims } of extensions) {
+        write(`OpenSlate.app/PlugIns/${target}.appex/Info.plist`, plist({ CFBundleIdentifier: `com.openslate.app.${suffix}`, ...versions, [key]: GROUP }))
+        write(`OpenSlate.app/PlugIns/${target}.appex/signature`, plist(claims))
+      }
+      write('bin/codesign', '#!/bin/bash\ncat "${!#}/signature"\n')
+      chmodSync(join(root, 'bin/codesign'), 0o755)
+    }
+    const generated = (flags: object) => check(`check_generated_entitlements ios ${GROUP}`, flags)
+    const signedApp = (flags: object) => check('check_signed_extensions OpenSlate.app com.openslate.app signed.entitlements .', flags)
+
+    it.each(both)('%s passes after prebuild, as a fork and signed', (_name, flags, extensions) => {
+      generate(extensions)
+      expect(generated(flags)).toBe('')
+      expect(check('set_bundle_identifier ios com.example.fork\ncheck_generated_entitlements ios group.com.example.fork', flags)).toBe('')
+      const files = [PROJECT, 'ios/OpenSlate/Info.plist', ...extensions.flatMap(({ target }) => [`ios/${target}/${target}-Info.plist`, `ios/${target}/${target}.entitlements`])]
+      for (const file of files) expect(readFileSync(join(root, file), 'utf8'), file).not.toContain('com.openslate.app')
+      for (const { suffix } of extensions) expect(readFileSync(join(root, PROJECT), 'utf8')).toContain(`"com.example.fork.${suffix}"`)
+      sign(extensions)
+      expect(signedApp(flags)).toBe('')
+    })
+
+    it('is refused without its flag, and its absence with it', () => {
+      generate([SHARE, WIDGETS])
+      expect(generated({ widgets: '1' })).toMatch(/OpenSlateShare exists, but OPENSLATE_SHARE is not 1/)
+      generate([WIDGETS])
+      rmSync(join(root, 'ios/OpenSlateShare'), { recursive: true })
+      expect(generated({ widgets: '1', share: '1' })).toMatch(/for OpenSlateShare/)
+      sign([SHARE, WIDGETS])
+      expect(signedApp({ widgets: '1' })).toMatch(/contains OpenSlateShare\.appex, but OPENSLATE_SHARE is not 1/)
+      rmSync(join(root, 'OpenSlate.app/PlugIns/OpenSlateShare.appex'), { recursive: true })
+      expect(signedApp({ widgets: '1' })).toMatch(/names an App Group \(OpenSlateShareGroup\), but OPENSLATE_SHARE is not 1/)
+      expect(signedApp({ widgets: '1', share: '1' })).toMatch(/expected exactly 'OpenSlateShare\.appex OpenSlateWidgets\.appex'/)
+    })
+
+    it.each<[string, Plist, RegExp]>([
+      ['iCloud', { ...CLAIMS, ...ICLOUD }, /claims iCloud or push/],
+      ['push', { ...CLAIMS, 'aps-environment': 'development' }, /claims iCloud or push/],
+      ['another group', { [GROUPS]: ['group.x'] }, /expected exactly/],
+    ])('may not claim %s', (_name, claims, error) => {
+      generate([{ ...SHARE, claims }])
+      expect(generated({ share: '1' })).toMatch(error)
+      sign([{ ...SHARE, claims }])
+      expect(signedApp({ share: '1' })).toMatch(error)
     })
   })
 
@@ -260,7 +343,7 @@ echo passed`
       chmodSync(join(root, 'bin/codesign'), 0o755)
     }
     const withWidgets = { info: { OpenSlateAppGroup: GROUP }, claims: appClaims(false, GROUP) }
-    const run = (widgets: string, id = 'com.openslate.app') => check(`check_signed_widgets OpenSlate.app ${id} signed.entitlements .`, { widgets })
+    const run = (widgets: string, id = 'com.openslate.app') => check(`check_signed_extensions OpenSlate.app ${id} signed.entitlements .`, { widgets })
 
     it('passes without widgets and without the flag', () => {
       app()
@@ -286,10 +369,10 @@ echo passed`
 
     it('with the flag: exactly the one extension', () => {
       app(withWidgets)
-      expect(run('1')).toMatch(/PlugIns has ''; expected exactly OpenSlateWidgets\.appex/)
+      expect(run('1')).toMatch(/PlugIns has ''; expected exactly 'OpenSlateWidgets\.appex'/)
       extension()
       write('OpenSlate.app/PlugIns/Other.appex/Info.plist', plist({}))
-      expect(run('1')).toMatch(/expected exactly OpenSlateWidgets\.appex/)
+      expect(run('1')).toMatch(/has 'OpenSlateWidgets\.appex Other\.appex|has 'Other\.appex OpenSlateWidgets\.appex/)
     })
 
     it.each<[string, Parameters<typeof app>[0], Parameters<typeof extension>[0], RegExp]>([
@@ -298,9 +381,9 @@ echo passed`
       ['no key in the app', { ...withWidgets, info: {} }, {}, /OpenSlate\.app does not name group/],
       ['another key in the widgets', withWidgets, { info: { OpenSlateAppGroup: 'group.x' } }, /OpenSlateWidgets\.appex does not name group/],
       ['another identifier', withWidgets, { info: { CFBundleIdentifier: 'com.openslate.app.other' } }, /expected com\.openslate\.app\.widgets/],
-      ['another version', withWidgets, { info: { CFBundleShortVersionString: '1.0.1' } }, /CFBundleShortVersionString '1\.0\.0' and its widgets '1\.0\.1'/],
+      ['another version', withWidgets, { info: { CFBundleShortVersionString: '1.0.1' } }, /CFBundleShortVersionString '1\.0\.0' and OpenSlateWidgets '1\.0\.1'/],
       ['another build number', withWidgets, { info: { CFBundleVersion: '1' } }, /must be equal/],
-      ['no group in the widgets', withWidgets, { claims: { [PROTECTION]: 'NSFileProtectionComplete' } }, /the signed widget extension has no com\.apple\.security/],
+      ['no group in the widgets', withWidgets, { claims: { [PROTECTION]: 'NSFileProtectionComplete' } }, /the signed OpenSlateWidgets has no com\.apple\.security/],
       ['no Data Protection', withWidgets, { claims: { [GROUPS]: [GROUP] } }, /default-data-protection/],
       ['iCloud in the widgets', withWidgets, { claims: { ...widgetClaims(GROUP), ...ICLOUD } }, /claims iCloud or push/],
       ['push in the widgets', withWidgets, { claims: { ...widgetClaims(GROUP), 'aps-environment': 'production' } }, /claims iCloud or push/],
