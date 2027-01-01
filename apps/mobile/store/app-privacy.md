@@ -182,7 +182,8 @@ Before a version with AI is submitted, the owner decides whether to declare more
   pages in the same way, after a parent has seen them and agreed.
 - **Reading a document in Import events** (#183) sends the whole text of it, or one photo
   of it, after a parent has seen it and agreed, for each document. Names, addresses, phone
-  numbers and notes about health that are in the document go with it.
+  numbers and notes about health that are in the document go with it. Web and email
+  addresses are taken out of the text where the app recognizes them.
 - **For recipes, diets, foods to leave out, a document or a photo:** one reading is
   that nothing is declared, because Apple's "third-party partners" are vendors whose
   code is in the app, no provider's code is, and the family has its own contract

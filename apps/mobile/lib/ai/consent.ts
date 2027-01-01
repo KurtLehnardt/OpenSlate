@@ -163,7 +163,7 @@ export function textSheetText(to: Receiver, cut: boolean): PhotoSheetText {
   const { company, product } = infoOf(to)
   return {
     title: `Send this text to ${company}?`,
-    body: `${product} ${LOOKS_FOR}. ${cut ? 'The text is long, so only its first part is sent. Check it' : 'The whole text is sent, so check it'} for names, addresses and phone numbers.`,
+    body: `${product} ${LOOKS_FOR}. ${cut ? 'The text is long, so only the part below is sent.' : 'The text below is sent.'} Check it for names, addresses and phone numbers.`,
     send: 'Send text',
   }
 }

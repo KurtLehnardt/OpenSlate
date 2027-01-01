@@ -18,6 +18,11 @@ describe('the text of a document', () => {
     expect(buildDocumentPayload(text)).toEqual({ payload: { text: 'Funrun on May 3\n\nb Bring /b water\nmail or' }, cut: false })
   })
 
+  it('keeps a time and a place around an @, and takes out e-mail addresses', () => {
+    const text = 'Game 7pm@Lincoln HS\nSoccer Sat 3/6 9:00@Field 2\nQuestions: coach@team.example'
+    expect(buildDocumentPayload(text).payload.text).toBe('Game 7pm@Lincoln HS\nSoccer Sat 3/6 9:00@Field 2\nQuestions:')
+  })
+
   it('cuts a long text at the end of a line and says so', () => {
     const { payload, cut } = buildDocumentPayload('A line of the newsletter.\n'.repeat(2000))
     expect(cut).toBe(true)

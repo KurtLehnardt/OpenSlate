@@ -57,7 +57,8 @@ const LIKE_A_SPACE = /[\p{Cc}\p{Zl}\p{Zp}\u2800]/gu
 /** Angle brackets, also in their full width and small forms. */
 const ANGLE_BRACKETS = /[<>\uff1c\uff1e\ufe64\ufe65]/g
 const WEB_ADDRESS = /\b(?:[a-z][a-z0-9+.-]{1,15}:\/\/|www\.)\S*/gi
-const EMAIL_ADDRESS = /\S+@\S+/g
+/** With a dotted domain after the @, so "Game 7pm@Lincoln HS" and "9:00@Field 2" stay. */
+const EMAIL_ADDRESS = /[\p{L}\p{N}.!#$%&'*+=?^_`{|}~-]+@(?:[\p{L}\p{N}-]+\.)+\p{L}[\p{L}\p{N}-]+/gu
 /** Without a scheme only the endings nobody writes by accident count, so "Bake it.It is done" stays. With a path, any ending. */
 const BARE_DOMAIN = /\b(?:[a-z0-9-]{1,63}\.){1,5}(?:(?:com|net|org|info|io|app|dev|edu|gov|co\.uk)\b(?:\/\S*)?|[a-z]{2,10}\/\S*)/gi
 
@@ -192,7 +193,8 @@ const pieces = (line: string): string[] => line.match(/\S.{0,498}(?:\s|$)|\S.{0,
 
 /**
  * The text of a document made fit for a prompt, line by line with the rules of clean(). Lines after the limit are left
- * out, and `cut` says so. The family's own words are not searched for: the whole text is sent, and the consent says it.
+ * out, and `cut` says so. Nothing else is taken out: names, postal
+ * addresses and phone numbers are sent, and the consent says it.
  */
 export function buildDocumentPayload(text: string): { payload: DocumentPayload; cut: boolean } {
   // Far more than is sent, so that a huge text costs no time.

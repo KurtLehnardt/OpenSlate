@@ -559,7 +559,7 @@ The check is a convenience filter, not an allergy guarantee, and the app's exist
 
 ### 8.4 Text that is not to be trusted
 
-Recipe titles from the web, pantry names and provider answers are data. Before they are put into a prompt, invisible characters are deleted, and control characters, web and e-mail addresses and angle brackets are removed and each is cut to 100 characters (the typed wish to 300). They are sent inside a marked block, which no text can close because it has no angle brackets. The prompt has no secrets in it, and the model has no tools, so the worst an instruction hidden in a recipe title can do is a bad choice among allowed recipes.
+Recipe titles from the web, pantry names and provider answers are data. Before they are put into a prompt, invisible characters are deleted, and control characters, web and e-mail addresses (with a dotted domain after the @) and angle brackets are removed and each is cut to 100 characters (the typed wish to 300). They are sent inside a marked block, which no text can close because it has no angle brackets. The prompt has no secrets in it, and the model has no tools, so the worst an instruction hidden in a recipe title can do is a bad choice among allowed recipes.
 
 ## 9. Privacy
 
