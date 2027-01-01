@@ -191,7 +191,7 @@ private struct Card: View {
   var body: some View {
     if let line {
       let label = day.label ?? ""
-      Spoken(say: label.isEmpty || line.say.hasPrefix(label) ? line.say : "\(label): \(line.say)", link: line.link, day: day.link) {
+      Spoken(say: day.say(card: line), link: line.link, day: day.link) {
         VStack(alignment: .leading, spacing: 2) {
           if !label.isEmpty { EventLabel(label) }
           EventText(line, titleLines: titleLines)
@@ -351,11 +351,7 @@ private struct SmallDay: View {
 
   private var spoken: String {
     let small = day.small
-    let event = small.line.map { line in
-      let label = small.label ?? ""
-      return label.isEmpty || line.say.hasPrefix(label) ? line.say : "\(label): \(line.say)"
-    }
-    let words = redaction.contains(.privacy) ? [WidgetWords.hidden] : [small.calm, event]
+    let words = redaction.contains(.privacy) ? [WidgetWords.hidden] : [small.calm, small.say]
     return (words + [day.unread, day.note]).compactMap { $0 }.joined(separator: ". ")
   }
 

@@ -40,6 +40,8 @@ struct WidgetDay: Equatable {
   /// "Next", "Now" or "Today"; nil without an event on the card.
   let label: String?
   let card: Line?
+  /// The event on the card is running: the file's sentence about it then begins with the label.
+  let isOn: Bool
   /// "Nothing more today" and the like; nil with a time left today, and while a calendar is unread.
   let calm: String?
   /// Nothing with a time is left: the card, if there is one, is an all-day event.
@@ -62,6 +64,7 @@ struct WidgetDay: Equatable {
     unread = state.unread
     label = state.card.label
     card = state.card.event.flatMap(snapshot.event)
+    isOn = state.card.kind == "now"
     calm = state.card.text
     isCalm = state.card.kind != "next" && state.card.kind != "now"
     allDay = lines(state.allDay)
@@ -78,6 +81,7 @@ struct WidgetDay: Equatable {
     unread = nil
     self.label = label
     self.card = card
+    isOn = false
     self.calm = calm
     self.isCalm = isCalm
     self.allDay = allDay
@@ -94,20 +98,28 @@ struct WidgetDay: Equatable {
   /// (section 2.3). A count beside those words would say that there is more today after all.
   private var eventOfDay: Line? { isCalm ? card ?? (calm == nil ? nil : allDay.first) : nil }
 
+  /// What VoiceOver reads for an event on the card: the label, then the file's sentence.
+  func say(card line: Line) -> String {
+    guard let label, !label.isEmpty, !isOn else { return line.say }
+    return "\(label): \(line.say)"
+  }
+
   // MARK: - The small widget: one event
 
   struct Small: Equatable {
     let label: String?
     let line: Line?
+    /// What VoiceOver reads for the line.
+    let say: String?
     let calm: String?
     /// The one place that a tap on the small widget opens.
     let link: String
   }
 
   var small: Small {
-    if let card { return Small(label: label, line: card, calm: nil, link: card.link) }
-    if let next, let first = next.events.first { return Small(label: next.day, line: first, calm: calm, link: first.link) }
-    return Small(label: nil, line: nil, calm: calm, link: link)
+    if let card { return Small(label: label, line: card, say: say(card: card), calm: nil, link: card.link) }
+    if let next, let first = next.events.first { return Small(label: next.day, line: first, say: "\(next.day): \(first.say)", calm: calm, link: first.link) }
+    return Small(label: nil, line: nil, say: nil, calm: calm, link: link)
   }
 
   // MARK: - The medium widget: the card and up to two lines

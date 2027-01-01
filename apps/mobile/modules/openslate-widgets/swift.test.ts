@@ -203,6 +203,18 @@ func timeline() {
   check("large lists them under the calm words", listed.card == nil && listed.allDay == [line, other] && listed.hidden == 0)
   check("and without the list the card names the first", unlisted.card == line && unlisted.hidden == 1)
 
+  // VoiceOver: the label belongs to the kind of the card, whatever the title begins with.
+  func spoken(_ kind: String, _ label: String, _ say: String) -> [String?] {
+    let event = WidgetReader.Event(title: "Next steps", lead: "", time: "", color: nil, say: say, link: "")
+    let state = WidgetReader.State(from: 0, day: "", dayLink: "", note: nil, unread: nil, card: .init(kind: kind, label: label, event: 0, text: nil), allDay: [], running: [], later: [], more: 0, after: nil)
+    let day = WidgetDay(state, of: .init(version: 1, builtAt: 0, until: 1, events: [event], states: [state]))
+    return [day.small.say, day.say(card: event)]
+  }
+  check("a title that begins as the label does keeps the label", spoken("next", "Next", "Next steps, 4 PM") == ["Next: Next steps, 4 PM", "Next: Next steps, 4 PM"])
+  check("the sentence of a running event has it already", spoken("now", "Now", "Now, until 5 PM: Next steps") == ["Now, until 5 PM: Next steps", "Now, until 5 PM: Next steps"])
+  let tomorrow = WidgetDay(title: "", link: "", label: nil, card: nil, isCalm: true, next: .init(day: "Tomorrow", link: "", events: [.init(title: "Tomorrow's plan", lead: "", time: "", color: nil, say: "Tomorrow's plan, 9 AM", link: "")], more: 0))
+  check("and on the next day the day is said first", tomorrow.small.say == "Tomorrow: Tomorrow's plan, 9 AM")
+
   let sample = WidgetSample.day
   check("the gallery shows an invented day with something in each size", sample.small.line != nil && sample.medium(rows: 2).rows.count == 2 && sample.large(allDay: 3, rows: 8, next: 4).next != nil)
 }
@@ -309,7 +321,7 @@ describe.skipIf(!mac)(mac ? 'what the calendar widgets show, on this Mac' : 'wha
   it('has the entries, the next request and the links of section 4.2, whatever the file says', () => {
     const lines = run().trim().split('\n')
     expect(lines.filter((line) => !line.startsWith('ok '))).toEqual([])
-    expect(lines).toHaveLength(33)
+    expect(lines).toHaveLength(36)
   })
 
   // After a change that is meant to change them: UPDATE_FIXTURES=1 npx vitest run modules/openslate-widgets, then read the difference.
