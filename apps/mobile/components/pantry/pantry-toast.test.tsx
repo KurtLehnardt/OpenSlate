@@ -24,6 +24,16 @@ describe('PantryToast', () => {
     expect(bottom()).toBe(34 + 12)
   })
 
+  it('can have another button than Undo', () => {
+    const onPress = vi.fn()
+    const { host } = mount(createElement(PantryToast, { toast: { text: 'Waiting', action: { text: 'Open', label: 'Open the item', onPress } }, onDismiss() {} }))
+    const button = host.querySelector<HTMLElement>('[aria-label="Open the item"]')!
+    expect(button.textContent).toBe('Open')
+    button.click()
+    expect(onPress).toHaveBeenCalledOnce()
+    expect(host.querySelector('[aria-label="Undo"]')).toBeNull()
+  })
+
   it('stands above a bar at the bottom, whose height already covers the safe area where the two overlap', () => {
     expect(bottom(84)).toBe(84 + 12)
   })

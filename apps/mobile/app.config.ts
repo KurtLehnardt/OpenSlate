@@ -89,6 +89,19 @@ function widgets(): { enabled: boolean } {
 }
 
 /**
+ * The Share extension (issue #152, docs/specs/share-extension.md): only in a build made with OPENSLATE_SHARE=1. It works
+ * with and without the widgets. Without the flag the generated project has no target for it. The first signed build with
+ * the flag makes entries in the Apple developer account (section 5.3). A change needs a native rebuild.
+ */
+function share(): { enabled: boolean } {
+  const flag = process.env.OPENSLATE_SHARE ?? ''
+  if (flag !== '' && flag !== '0' && flag !== '1') {
+    throw new Error(`OPENSLATE_SHARE must be 1 (Share extension) or 0 (off), got "${flag}".`)
+  }
+  return { enabled: flag === '1' }
+}
+
+/**
  * What the app's privacy manifest says is collected, the same as the App Privacy
  * answers in store/app-privacy.md. Only a build with Sign in with Kroger and
  * Household sharing sends anything that the developer could see: the token server's
@@ -425,6 +438,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     ['./modules/openslate-commands/app.plugin.js', commands()],
     /** The extension with the Home Screen widgets, a target of its own: see widgets() above. */
     ['./modules/openslate-widgets/app.plugin.js', widgets()],
+    /** The extension in the share sheet of other apps, a target of its own: see share() above. */
+    ['./modules/openslate-share/app.plugin.js', share()],
   ],
   experiments: {
     typedRoutes: true,

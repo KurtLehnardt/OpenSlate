@@ -5,6 +5,7 @@ import { Text, TextInput } from '../../components/ui/Text'
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router'
 import { MIN_TAP_TARGET, spacing, useAppTheme, type Palette } from '../../theme'
 import { useContentStyle } from '../../components/layout/ScreenContainer'
+import { useSharedItem } from '../../hooks/useSharedItem'
 import { importRecipeFromLink } from '../../components/recipes/importWeb'
 import { clearPendingDraft, hasPendingDraft, setPendingDraft } from '../../lib/recipe-import/draft'
 import { draftFromWeb } from '../../lib/recipe-import/web-draft'
@@ -17,7 +18,7 @@ import { PinterestGuidance } from '../../components/recipes/PinterestGuidance'
  * Import from a web page. The user types or pastes a link; Continue fetches that
  * page straight from the device (nothing goes to the developer), reads the recipe
  * and opens the recipe form filled in. Nothing is saved here. While it works, a
- * Cancel button stops the request.
+ * Cancel button stops the request. A link that was shared from another app is fetched by itself.
  */
 export default function ImportLinkScreen() {
   const { host } = useLocalSearchParams<{ host?: string }>()
@@ -90,6 +91,13 @@ export default function ImportLinkScreen() {
     else router.replace('/recipe/new?import=1')
   }
 
+  const shared = useSharedItem('link', {
+    arrived: ({ url: link }) => setUrl(link),
+    settled: () => void handleContinue(),
+    unchanged: ({ url: link }) => url === link,
+    running: () => running.current,
+  })
+
   const handleCancel = () => controller.current?.abort()
 
   // Paste text and Import from a photo each have a screen of their own.
@@ -138,7 +146,7 @@ export default function ImportLinkScreen() {
           accessibilityLabel="Web address of the recipe"
           autoCapitalize="none"
           autoCorrect={false}
-          autoFocus
+          autoFocus={!shared}
           keyboardType="url"
           textContentType="URL"
           returnKeyType="go"

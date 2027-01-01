@@ -936,6 +936,8 @@ export interface EraseOptions {
   sweepCaches?: () => void | Promise<void>
   /** Deletes the file of the Home Screen widgets (lib/widgets/run.ts) and says what became of it. Never rejects. */
   deleteWidgetFile?: () => Promise<WidgetFileErased>
+  /** Deletes what was shared to OpenSlate and not opened yet (lib/share/inbox.ts) and says what became of it. Never throws. */
+  deleteSharedItems?: () => WidgetFileErased
   /** The erase time stored in kv file_erase_pending (tests). */
   now?: Date
 }
@@ -953,6 +955,8 @@ export interface EraseResult {
   cachesSwept: boolean
   /** Only with `deleteWidgetFile`. */
   widgetFile?: WidgetFileErased
+  /** Only with `deleteSharedItems`. The words mean the same as for the widgets. */
+  sharedItems?: WidgetFileErased
   /**
    * False when the Keychain could not be wiped now. kv secure_reset_pending
    * stays set, so it is retried at the next launch and before any PIN write.
@@ -1006,7 +1010,8 @@ export async function eraseAll(d: Driver, opts: EraseOptions = {}): Promise<Eras
       }
     }
     const widgetFile = await opts.deleteWidgetFile?.()
-    return { notificationsCancelled, cachesSwept, secureCleared, ...(widgetFile && { widgetFile }) }
+    const sharedItems = opts.deleteSharedItems?.()
+    return { notificationsCancelled, cachesSwept, secureCleared, ...(widgetFile && { widgetFile }), ...(sharedItems && { sharedItems }) }
   } finally {
     emitAll()
   }
