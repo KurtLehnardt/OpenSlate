@@ -1,7 +1,7 @@
 import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
-import { MAX_PHOTO_SIDE, MAX_RECIPE_PHOTOS } from './payload'
+import { MAX_DOCUMENT_CHARS, MAX_PHOTO_SIDE, MAX_RECIPE_PHOTOS } from './payload'
 
 vi.mock('expo-secure-store', () => ({}))
 const { AI_SECURE_KEYS } = await import('../db/kv')
@@ -80,14 +80,14 @@ describe('the privacy documents and the AI provider', () => {
 
   // The documents name each request. The next screen that asks the guard for a writer must fail here, so that its pull
   // request changes them.
-  it('name the three uses of a writer, a meal plan, a new recipe and photos, and say that there is no other', () => {
+  it('name the four uses of a writer, a meal plan, a new recipe, the text of a document and photos, and say that there is no other', () => {
     const mobile = join(repo, 'apps/mobile')
     const users = ['app', 'components', 'hooks', 'lib', 'contexts']
       .flatMap((dir) => readdirSync(join(mobile, dir), { recursive: true }).map((f) => join(dir, String(f))))
       .filter((f) => /\.tsx?$/.test(f) && !/\.test\.tsx?$/.test(f) && !f.startsWith('lib/ai/'))
       .filter((f) => /\baiGuard\s*\??\.\s*writer\b/.test(readFileSync(join(mobile, f), 'utf8')))
-    expect(users).toEqual(['hooks/useAiPlan.ts', 'hooks/useNewRecipe.ts', 'hooks/useSendPhotos.ts'])
-    expect(documents.policy).toContain('These five are the only requests that this version sends to an AI provider.')
+    expect(users).toEqual(['hooks/useAiPlan.ts', 'hooks/useNewRecipe.ts', 'hooks/useSendDocument.ts', 'hooks/useSendPhotos.ts'])
+    expect(documents.policy).toContain('These seven are the only requests that this version sends to an AI provider.')
     // What the consent text says about a plan (lib/ai/consent.ts).
     for (const text of [documents.policy, documents.dataSafety]) {
       expect(text).toMatch(/titles, main ingredients and general tags of up to 60/)
@@ -107,11 +107,19 @@ describe('the privacy documents and the AI provider', () => {
     }
     expect(documents.appPrivacy).toMatch(/Finding the foods in a photo on "What can I make\?"\*\* \(#187\) sends a photo/)
     // And about the photos of a recipe: all pages in one request, shown first, each time.
-    for (const text of [between(documents.policy, '**To read a photographed recipe:**', 'These five are'), between(documents.dataSafety, '"Read with" and the name', 'iOS adds')]) {
+    for (const text of [between(documents.policy, '**To read a photographed recipe:**', '**To find events, chores and list items in a document:**'), between(documents.dataSafety, '"Read with" and the name', '"Read the text with"')]) {
       for (const part of [/at most six\) in one request/, /smaller cop(?:y|ies)/, /Only when a parent taps Send photo|only after a parent has seen them and tapped Send photo/, /every time/]) {
         expect(text).toMatch(part)
       }
     }
+    // And about a document (#183): the whole text goes, with what is in it, or one photo, and each is shown first.
+    for (const text of [between(documents.policy, '**To find events, chores and list items in a document:**', 'These seven are'), between(documents.dataSafety, '"Read the text with"', 'iOS adds')]) {
+      for (const part of [/whole text/, /20,000 characters/, /names, addresses, phone numbers and notes about health/, /taps Send text|tapped Send text, every time/, /(?:never the file|The PDF file itself is not sent)/, /one photo of a document/]) {
+        expect(text).toMatch(part)
+      }
+    }
+    expect(MAX_DOCUMENT_CHARS).toBe(20_000)
+    expect(documents.appPrivacy).toMatch(/Reading a document in Import events\*\* \(#183\) sends the whole text/)
     expect(MAX_RECIPE_PHOTOS).toBe(6)
     expect(documents.appPrivacy).toMatch(/Reading a photographed recipe in the photo import\*\* \(#187\) sends the photos/)
     expect(between(documents.policy, '## Part 1: the iPhone and iPad app\n', '### What the app stores')).toMatch(/new recipe, which sends[^.]*diets and foods to leave out/)
