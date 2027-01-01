@@ -26,6 +26,7 @@ describe('the inbox of a build without the extension', () => {
     set()
     for (let i = 0; i < 3; i++) expect(inbox.sharedItems()).toBeNull()
     expect(await inbox.nextSharedItem()).toBeNull()
+    expect(await inbox.countSharedItems()).toBe(0)
     expect(inbox.takeSharedItem(itemName(1), 'text')).toBeNull()
     expect(fake.calls.filter((call) => call !== 'available')).toEqual([])
     expect(fake.calls.length).toBeLessThanOrEqual(1)
@@ -64,11 +65,31 @@ describe('the inbox', () => {
     expect(inbox.takeSharedItem(itemName(1), 'text')).not.toBeNull()
   })
 
-  it('gives nothing when the item has gone meanwhile', async () => {
+  it('says so when the item has gone meanwhile', async () => {
     fake.add(1, text('First'))
     await inbox.nextSharedItem()
     fake.items.clear()
-    expect(inbox.takeSharedItem(itemName(1), 'text')).toBeNull()
+    expect(inbox.takeSharedItem(itemName(1), 'text')).toBe('failed')
+  })
+
+  it.each([
+    ['gives no folder', () => void (fake.full = true)],
+    ['fails', () => void (fake.module.take = () => { throw new TypeError('First') })],
+  ])('passes over an item that could not be taken until the next start: the native side %s', async (_, breakIt) => {
+    fake.add(1, text('First'))
+    fake.add(2, text('Second'))
+    breakIt()
+    await inbox.nextSharedItem()
+    expect(inbox.takeSharedItem(itemName(1), 'text')).toBe('failed')
+    expect(await inbox.countSharedItems()).toBe(1)
+    expect(await inbox.nextSharedItem()).toMatchObject({ id: itemName(2) })
+    expect(fake.items.size).toBe(2)
+    expect(JSON.stringify(app.warnings)).not.toContain('First')
+
+    vi.resetModules()
+    const next = await import('./inbox')
+    expect(await next.countSharedItems()).toBe(2)
+    expect(await next.nextSharedItem()).toMatchObject({ id: itemName(1) })
   })
 
   it('deletes what cannot be used and goes on', async () => {

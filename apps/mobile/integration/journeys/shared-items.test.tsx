@@ -207,6 +207,24 @@ describe('once', () => {
     expect(field(app, 'Recipe title')).toBe('Second soup')
   })
 
+  it('what cannot be taken is said once, and its empty screen does not come back', async () => {
+    const { app, items } = await open()
+    items.full = true
+    await share(app, items, 1, text(SOUP))
+    await settle(app)
+    expect(app.natives.alerts.filter((a) => a.open).map((a) => a.title)).toEqual(['The shared item could not be opened.'])
+    expect(at(app)).toBe('/calendar')
+    await app.answerAlert(/^(OK)?$/)
+    await appState(app, 'background')
+    await appState(app, 'active')
+    await app.advance(30_000)
+    expect([at(app), app.natives.alerts.length, items.items.size]).toEqual(['/calendar', 1, 1])
+    items.full = false
+    await app.relaunch()
+    await settle(app)
+    expect(field(app, 'Recipe title')).toBe('Tomato soup')
+  })
+
   it('a link from outside that names an item gets nothing', async () => {
     const { app, items } = await open()
     items.locked = true

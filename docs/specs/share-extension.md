@@ -93,6 +93,8 @@ Several items come one after the other, the oldest first. The next one comes whe
 
 The item stays in the folder until the import screen is open. The screen takes it with one rename into the app's caches. If the app ends before the rename, the next start shows the item; after it, nothing shows it again. If the app ends after the rename and before Save, what was shared is lost in OpenSlate and has to be shared again, as a text that was pasted into the import would be. What was taken and left in the caches is deleted at the next start.
 
+When the rename fails, as on a full disk, the empty import screen closes and the app says once "The shared item could not be opened." The item stays in the folder and is passed over until the next start of the app.
+
 The route carries the name of the item. It counts only for the item that the app itself has just offered, so a link from outside cannot open one.
 
 ### 3.4 Erase all data

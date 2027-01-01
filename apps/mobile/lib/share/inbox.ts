@@ -20,6 +20,8 @@ export interface SharedOffer {
 
 let native: SharedItemsModule | null | undefined
 let offered: SharedOffer | null = null
+/** What could not be taken since the app started. */
+const failed = new Set<string>()
 
 /** The class of an error and never its message, which can quote what was shared. */
 const warn = (step: string, err: unknown): void => logWarn('share', 'shared item not handled', { step, error: err instanceof Error ? err.name : typeof err })
@@ -37,13 +39,25 @@ export function sharedItems(): SharedItemsModule | null {
   return native
 }
 
+const waiting = async (items: SharedItemsModule): Promise<string[]> => (await items.waiting()).filter((id) => !failed.has(id))
+
+/** How many items wait. It reads none of them. */
+export async function countSharedItems(): Promise<number> {
+  const items = sharedItems()
+  try {
+    return items ? (await waiting(items)).length : 0
+  } catch {
+    return 0
+  }
+}
+
 /** The oldest item that can be used. The others are deleted on the way. Null: nothing waits, or iOS does not hand it out now. */
 export async function nextSharedItem(): Promise<SharedOffer | null> {
   const items = sharedItems()
   offered = null
   if (!items) return null
   try {
-    for (const id of await items.waiting()) {
+    for (const id of await waiting(items)) {
       const json = await items.read(id)
       if (json === null) return null
       const content = parseSharedItem(json)
@@ -58,22 +72,25 @@ export async function nextSharedItem(): Promise<SharedOffer | null> {
 
 /**
  * For the import screen that opened with `id` in its route: what was shared, and from now on nobody else gets it. Null for
- * any other id, so a link from outside cannot name one.
+ * any other id, so a link from outside cannot name one. 'failed': it could not be moved out of its folder, as on a full
+ * disk. It stays there for the next start, and until then it is not offered again.
  */
-export function takeSharedItem<K extends SharedKind>(id: unknown, kind: K): SharedContents[K] | null {
+export function takeSharedItem<K extends SharedKind>(id: unknown, kind: K): SharedContents[K] | 'failed' | null {
   const offer = offered
   if (!offer || offer.id !== id || offer.content.kind !== kind) return null
   offered = null
   try {
     const folder = sharedItems()?.take(offer.id)
-    if (!folder) return null
-    const { content } = offer
-    const own = content.kind === 'pictures' ? { ...content, files: content.files.map((file) => `${folder.replace(/\/+$/, '')}/${file}`) } : content
-    return own as SharedContents[K]
+    if (folder) {
+      const { content } = offer
+      const own = content.kind === 'pictures' ? { ...content, files: content.files.map((file) => `${folder.replace(/\/+$/, '')}/${file}`) } : content
+      return own as SharedContents[K]
+    }
   } catch (err) {
     warn('take', err)
-    return null
   }
+  failed.add(offer.id)
+  return 'failed'
 }
 
 /** Erase all data: deletes what waits, and says what the person has to know. Never throws. */

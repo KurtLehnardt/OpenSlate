@@ -4,7 +4,7 @@ import { useNavigationContainerRef, useRouter } from 'expo-router'
 import { currentBackupJob } from '../lib/backup/busy'
 import { presentation } from '../lib/screensaver/presented'
 import { sleepControl } from '../lib/screensaver/sleep-control'
-import { nextSharedItem, sharedItems } from '../lib/share/inbox'
+import { countSharedItems, nextSharedItem, sharedItems } from '../lib/share/inbox'
 import { SHARED_SCREENS } from '../lib/share/item'
 import { sharedPlace } from '../lib/share/places'
 import { startSharedItems } from '../lib/share/triggers'
@@ -25,21 +25,14 @@ export function useSharedItems(ready: boolean): void {
   const navigation = useNavigationContainerRef()
   useEffect(() => {
     if (!ready) return
-    const items = sharedItems()
-    if (!items) return
+    if (!sharedItems()) return
     const place = () => {
       // The PIN pad, every sheet and form, and sleep mode's dark screen until it has gone.
       if (currentBackupJob() !== null || presentation.isBlocked() || isDialogOpen() || hasUnsavedInput()) return 'wait'
       return sharedPlace(openScreens(navigation.isReady() ? (navigation.getRootState() as NavState | undefined) : undefined), isSharedImportIdle())
     }
     return startSharedItems({
-      waits: async () => {
-        try {
-          return (await items.waiting()).length > 0
-        } catch {
-          return false
-        }
-      },
+      waits: async () => (await countSharedItems()) > 0,
       next: nextSharedItem,
       place,
       wake: () => sleepControl.wake(),

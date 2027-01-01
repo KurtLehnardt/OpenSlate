@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
-import { useLocalSearchParams } from 'expo-router'
+import { Alert } from 'react-native'
+import { useLocalSearchParams, useRouter } from 'expo-router'
 import { takeSharedItem } from '../lib/share/inbox'
 import type { SharedContents, SharedKind } from '../lib/share/item'
 
@@ -24,6 +25,7 @@ interface SharedItemUse<K extends SharedKind> {
 /** For an import screen: takes over what was shared from another app, when the route names it. Returns whether the route does. */
 export function useSharedItem<K extends SharedKind>(kind: K, use: SharedItemUse<K>): boolean {
   const { shared } = useLocalSearchParams<{ shared?: string }>()
+  const router = useRouter()
   const now = useRef(use)
   now.current = use
   /** What was shared, once the screen stands still. */
@@ -39,12 +41,20 @@ export function useSharedItem<K extends SharedKind>(kind: K, use: SharedItemUse<
     if (!shared) return
     const content = takeSharedItem(shared, kind)
     if (!content) return
+    if (content === 'failed') {
+      // The empty screen goes, and the item does not come back before the next start.
+      const leave = setTimeout(() => {
+        router.back()
+        Alert.alert('The shared item could not be opened.')
+      }, SETTLED_MS)
+      return () => clearTimeout(leave)
+    }
     void now.current.arrived(content)
     const timer = setTimeout(() => {
       shows.current = content
       void now.current.settled?.()
     }, SETTLED_MS)
     return () => clearTimeout(timer)
-  }, [shared, kind])
+  }, [shared, kind, router])
   return Boolean(shared)
 }

@@ -14,6 +14,8 @@ export interface FakeItems {
   available: boolean
   /** The device is locked: nothing can be read. */
   locked: boolean
+  /** The disk is full: nothing can be taken. */
+  full: boolean
   clears: boolean
   add(n: number, ...parts: unknown[]): string
 }
@@ -28,6 +30,7 @@ export function fakeItems(): FakeItems {
     onTake: () => undefined,
     available: true,
     locked: false,
+    full: false,
     clears: true,
     add(n, ...parts) {
       fake.items.set(itemName(n), JSON.stringify({ version: 1, parts }))
@@ -39,7 +42,7 @@ export function fakeItems(): FakeItems {
       read: async (name) => (fake.calls.push('read'), fake.locked ? null : (fake.items.get(name) ?? null)),
       take(name) {
         fake.calls.push('take')
-        if (!fake.items.delete(name)) return null
+        if (fake.full || !fake.items.delete(name)) return null
         const folder = `${TAKEN}/${name}/`
         fake.onTake(name, folder)
         return folder
