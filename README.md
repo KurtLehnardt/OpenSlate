@@ -139,6 +139,16 @@ OPENSLATE_WIDGETS=1 TEAM_ID=ABCDE12345 ./scripts/ios-device-install.sh
 
 **The first signed build with the flag changes your Apple developer account.** The script lets Xcode update your account, so it can add the App Group `group.<bundle identifier>` and the App ID `<bundle identifier>.widgets`, and turn on App Groups for the App ID of the app. With your own `BUNDLE_ID` all of these names follow it. If a build without the flag reports an extension left from an earlier build, delete the build folder (`${TMPDIR:-/tmp}/openslate-ios-install/dd`) and run the script again.
 
+### Share to OpenSlate (experimental, off)
+
+A build made with `OPENSLATE_SHARE=1` is in the share sheet of iOS ([`docs/specs/share-extension.md`](docs/specs/share-extension.md)). Share a recipe link, a text or up to 6 pictures from another app, then open OpenSlate: the recipe import opens with them. iOS does not let a share sheet open the app by itself. A pin from Pinterest opens the import with the advice to share the page of the recipe instead, because OpenSlate never asks Pinterest. The flag works with and without `OPENSLATE_WIDGETS=1`.
+
+```bash
+OPENSLATE_SHARE=1 TEAM_ID=ABCDE12345 ./scripts/ios-device-install.sh
+```
+
+The first signed build with this flag changes your Apple developer account in the same way as the one with widgets: it can add the App Group, and the App ID `<bundle identifier>.share`.
+
 ### Known limitations
 
 - Household sharing through your own iCloud is only in some builds: the App Store build has it, and a build that you make has it only with the setting below. Without it each device has its own data; move data with backup and restore. A build made with `OPENSLATE_ICLOUD_SYNC=1` (see `scripts/ios-device-install.sh`; it needs a paid Apple Developer team, the iCloud container and its CloudKit schema, `docs/specs/household-sync.md` section 18) has Settings > Security & data > Household sharing, which keeps devices signed in to the same Apple Account in step and lets the owner invite another parent's Apple Account (Apple's sharing sheet or a QR code; the invited parent taps the link or pastes it in Join a household). Photo albums, photos and videos, reward pictures and recipe photos are shared too, unless Include photos and videos is turned off on a device; files over 100 MB stay on the device that has them.

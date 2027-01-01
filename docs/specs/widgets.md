@@ -387,7 +387,7 @@ Every step is one pull request that can be installed. All of W1 to W5 stay behin
 | L1 | Choice of a person | sonnet, high |
 | L2 | Tick a chore (5.5). Begins with a test button | opus |
 | L3 | Show content on a locked device, only when a person turns it on | opus |
-| #152 | The share extension uses the same group, plugin helpers and script checks | opus |
+| #152 | The share extension uses the same group, plugin helpers (`modules/extension-target.js`) and script checks. See [share-extension.md](share-extension.md) | opus |
 
 ### Going back
 
