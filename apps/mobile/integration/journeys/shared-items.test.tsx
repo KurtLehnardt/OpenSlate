@@ -137,6 +137,19 @@ describe('what was shared opens its import', () => {
     expect(field(app, 'Recipe title')).toBe('Tomato soup')
   })
 
+  it('a short recipe with its source: no word is lost, and the page is not fetched', async () => {
+    const { app, items } = await open()
+    await share(app, items, 1, text(`Garlic toast\n2 slices of bread, 1 clove of garlic\n${PAGE}`))
+    await settle(app)
+    expect(at(app)).toBe('/recipe/new')
+    expect(field(app, 'Recipe title')).toBe('Garlic toast')
+    expect(app.screen.text()).toContain('2 slices of bread, 1 clove of garlic')
+    expect(app.screen.fields().map((f) => f.value)).toContain(PAGE)
+    expect(app.natives.fetchCalls.filter((call) => call.url === PAGE)).toEqual([])
+    await app.press('Save recipe')
+    expect(app.db.get<{ source_url: string }>('SELECT source_url FROM recipes')).toEqual({ source_url: PAGE })
+  })
+
   it('a text that is no recipe stays in its box with the usual message', async () => {
     const { app, items } = await open()
     await share(app, items, 1, text('***'))

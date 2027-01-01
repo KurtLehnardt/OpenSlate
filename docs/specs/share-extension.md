@@ -38,7 +38,7 @@ Everything is in `Library/Application Support/shared-items` of the App Group, be
 
 - The file of part *n* is called `<n>` with the ending that a fixed table gives its type. `item.json` holds no path and no file name, so there is none to follow.
 - **Later kinds (#185: PDF, mail, event content)** need a line for the type in the table on both sides, and their own screen. The app passes over a part that it does not know and uses the others. An item in which it knows nothing is deleted. When the meaning of something that exists changes, the version goes up, and the app deletes an item of a version that it does not know.
-- When an item has several kinds, a link counts first, then a text of three or more lines, then pictures. A short text beside pictures is a caption. Some apps share a page as text, its name with the address after it: the app treats a text of at most three lines with exactly one address as a link.
+- When an item has several kinds, a link counts first, then a text of three or more lines, then pictures. A short text beside pictures is a caption. Some apps share a page as text, its title with the address beside it. The app treats a text with exactly one address as a link only when nothing but a title goes with it: one line of at most 120 characters, without a second sentence and without several amounts. Every other text goes to the text import with all its words, because they may be the recipe. Its one address becomes the source link of the recipe in the review.
 
 ### 2.3 Limits
 

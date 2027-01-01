@@ -33,13 +33,30 @@ describe('a shared item', () => {
     expect(item(link(url))).toBeNull()
   })
 
-  it('a page that was shared as a short text is a link, and a recipe that names a page stays a text', () => {
-    expect(item(text(`Tomato soup\n${PAGE}`))).toEqual({ kind: 'link', url: PAGE })
-    expect(item(text(`Look at this! ${PAGE}`))).toEqual({ kind: 'link', url: PAGE })
-    const two = `${PAGE} ${PAGE}`
-    expect(item(text(two))).toEqual({ kind: 'text', text: two })
-    const recipe = `Soup\n1 onion\n1 l water\nFrom ${PAGE}`
-    expect(item(text(recipe))).toEqual({ kind: 'text', text: recipe })
+  it.each([
+    ['only the address', PAGE],
+    ['title and address, as from Safari', `Best Ever Tomato Soup (Easy, 30 Minutes!) | Example Kitchen\n${PAGE}`],
+    ['the same on one line', `Mrs. Lee's Tomato Soup - Example Kitchen ${PAGE}`],
+    ['the address first', `${PAGE}\n\nTomato soup, beans and 1,000 herbs`],
+    ['a few words of the app', `Look at this! ${PAGE}`],
+  ])('a page that was shared as a text is a link: %s', (_, value) => {
+    expect(item(text(value))).toEqual({ kind: 'link', url: PAGE })
+  })
+
+  it('a pin with the words of the app around it is a link', () => {
+    expect(item(text('Check out this Pin on Pinterest: Tomato soup https://pin.it/abc123'))).toEqual({ kind: 'link', url: 'https://pin.it/abc123' })
+  })
+
+  it.each([
+    ['one line for each thing', `Garlic toast\n2 slices of bread, 1 clove of garlic\n${PAGE}`],
+    ['two lines', `Garlic toast\nRub the toast with garlic ${PAGE}`],
+    ['amounts on one line', `Garlic toast: 2 slices of bread, 1 clove of garlic ${PAGE}`],
+    ['steps on one line', `Toast the bread. Rub it with garlic. ${PAGE}`],
+    ['a long line', `${'Rub the toast with garlic '.repeat(6)}${PAGE}`],
+    ['a source under the recipe', `Soup\n1 onion\n1 l water\nFrom ${PAGE}`],
+    ['two addresses', `${PAGE} ${PAGE}`],
+  ])('a short recipe stays a text with its source: %s', (_, value) => {
+    expect(item(text(value))).toEqual({ kind: 'text', text: value })
   })
 
   it('refuses text that is empty, too long or no text', () => {
