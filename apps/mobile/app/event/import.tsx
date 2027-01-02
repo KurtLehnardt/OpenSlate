@@ -982,6 +982,7 @@ export default function ImportEventsScreen() {
           {editing ? (
             <EventForm
               initialValues={editing.values}
+              householdTimezone={timezone}
               defaultCalendarId={chosenCalendar}
               fixedCalendar={deviceTarget && chosenTarget ? { name: chosenTarget.label, sourceName: chosenTarget.sourceName } : undefined}
               members={deviceTarget ? [] : members.map((m) => ({ id: m.id, name: m.name, color: m.color, avatar_url: m.avatar_url }))}

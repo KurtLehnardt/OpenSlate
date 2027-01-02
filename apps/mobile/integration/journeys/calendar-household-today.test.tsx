@@ -7,6 +7,7 @@ import { expect, it, vi } from 'vitest'
 import { completeOnboarding } from '../../lib/onboarding/setup'
 import { parseWallClock } from '../../lib/wallclock'
 import { renderApp, type App } from '../harness/app'
+import { typeLong } from '../harness/long-text'
 import { SEED_HOUSEHOLD, type SeedFn } from '../harness/seed'
 
 const household =
@@ -81,6 +82,24 @@ it.each([
   await app.press('Month view')
   await wake(app, parseWallClock(`${next}T00:01:00`, timezone).getTime())
   expect([month(app), headed()[0]]).toEqual([nextMonth, `${tomorrow} (today)`])
+  await app.advance(30_000)
+})
+
+it.each([
+  // 09:00 on 1 December in New York. The strip begins a week before today.
+  ['Pacific/Kiritimati', 'Wed, Nov 25, 2026'],
+  ['America/New_York', 'Tue, Nov 24, 2026'],
+])('the dates offered for an imported event, the household in %s, are around its today', async (timezone, first) => {
+  const app = await renderApp({ seed: household(timezone) })
+  await app.navigate('/event/import')
+  await typeLong(app, 'Text to read for events', 'Spring Concert on March 11, 2027 at 6:30 PM')
+  await app.press('Find events in the text')
+  await app.advance(1000)
+  await app.press(/^Edit details of /)
+  await app.press(/^Start date: /)
+  const offered = Array.from(document.querySelectorAll('[aria-label]'), (el) => el.getAttribute('aria-label')!).filter((label) => /^[A-Z][a-z]{2}, [A-Z][a-z]{2} \d+, 20\d\d$/.test(label))
+  expect(offered[0]).toBe(first)
+  await app.press('Cancel')
   await app.advance(30_000)
 })
 
