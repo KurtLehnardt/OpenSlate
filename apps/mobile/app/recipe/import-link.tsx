@@ -14,6 +14,8 @@ import { pinterestIpadGuidance } from '../../lib/recipe-import/sources'
 import { currentImportFeatures } from '../../components/recipes/importPhoto'
 import { PinterestGuidance } from '../../components/recipes/PinterestGuidance'
 
+const KINDS = ['link'] as const
+
 /**
  * Import from a web page. The user types or pastes a link; Continue fetches that
  * page straight from the device (nothing goes to the developer), reads the recipe
@@ -91,10 +93,10 @@ export default function ImportLinkScreen() {
     else router.replace('/recipe/new?import=1')
   }
 
-  const shared = useSharedItem('link', {
-    arrived: ({ url: link }) => setUrl(link),
+  const shared = useSharedItem(KINDS, {
+    arrived: (content) => content.kind === 'link' && setUrl(content.url),
     settled: () => void handleContinue(),
-    unchanged: ({ url: link }) => url === link,
+    unchanged: (content) => content.kind === 'link' && url === content.url,
     running: () => running.current,
   })
 

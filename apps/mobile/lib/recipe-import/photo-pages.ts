@@ -53,6 +53,10 @@ export interface PhotoPages {
    * pages are read, those that are not finished lose theirs after they were read, whatever `keep` says.
    */
   discardRead(): void
+  /** Gives the pages away, with their pictures, which are not removed here any more. Nothing can be added afterwards. */
+  release(): readonly PhotoPage[]
+  /** Takes the pages of another session, which has released them. */
+  adopt(given: readonly PhotoPage[]): void
   /** Removes every picture. Nothing can be added afterwards. */
   close(): void
 }
@@ -137,6 +141,17 @@ export function createPhotoPages(deps: PhotoPagesDeps): PhotoPages {
       kept.forEach(drop)
       set(pages.map((p) => (kept.includes(p) ? { ...p, uri: null } : p)))
     },
+    release() {
+      const given = pages
+      closed = true
+      set([])
+      return given
+    },
+    adopt(given) {
+      nextId = Math.max(nextId, ...given.map((p) => p.id + 1))
+      if (closed) given.forEach(drop)
+      else if (given.length > 0) set([...pages, ...given])
+    },
     close() {
       closed = true
       pages.forEach(drop)
@@ -164,6 +179,16 @@ export interface AppliedPages {
   text: string
   ids: readonly number[]
 }
+
+/**
+ * Everything on the pages, for the event import. The text in the box of a recipe leaves out what looks like the head or the
+ * number of a page, and "Dec 12" above one schedule and "Dec 13" above the next one look like that.
+ */
+export const wholeText = (pages: readonly PhotoPage[]): string =>
+  pages
+    .filter((p) => p.state === 'read')
+    .map((p) => p.text.trim())
+    .join('\n\n')
 
 export type BoxChange =
   /** Nothing new to put in the box. */

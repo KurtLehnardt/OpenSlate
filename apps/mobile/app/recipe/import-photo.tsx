@@ -12,6 +12,8 @@ import { SendPhotoSheets } from '../../components/ai/SendPhotoSheets'
 import { useContentStyle } from '../../components/layout/ScreenContainer'
 import { discardPagePhotos, openAppSettings, openPhotoPages, pickPagePhotos } from '../../components/recipes/importPhoto'
 import { PageStrip } from '../../components/recipes/PageStrip'
+import { ImportSwitch } from '../../components/share/ImportSwitch'
+import { useDocumentProvider } from '../../hooks/useDocumentProvider'
 import { clearPendingDraft, hasPendingDraft, setPendingDraft } from '../../lib/recipe-import/draft'
 import { draftFromCopy, draftFromText, type ImportDraft } from '../../lib/recipe-import/review'
 import { READ_WITH_HINT, addAgainText, endedText, noRecipeText, readWithLabel, readerName, readingWithText } from '../../lib/recipe-import/service-words'
@@ -22,9 +24,15 @@ import {
   boxAfterPages,
   isUnread,
   unreadableMessage,
+  wholeText,
   type AppliedPages,
   type PhotoPage,
 } from '../../lib/recipe-import/photo-pages'
+import { deviceToday } from '../../lib/event-import/review'
+import { guessSide } from '../../lib/share/guess'
+import { moveContent } from '../../lib/share/move'
+
+const KINDS = ['pictures'] as const
 
 /**
  * Import from photos of one recipe. A single first photo is read at once. With
@@ -41,19 +49,25 @@ import {
  * (hooks/useSendPhotos.ts), all of them go out in one request, and the answer
  * opens the same form. Until then, and when it fails, the text of the device stays.
  *
- * Pictures that were shared from another app come in as if they had been chosen here.
+ * Pictures that were shared from another app come in as if they had been chosen here. When their text has events and is
+ * no recipe, it goes on to the event import, and the switch at the top does the same by hand.
  */
 export default function ImportPhotoScreen() {
-  const { host } = useLocalSearchParams<{ host?: string }>()
+  const { host, shared } = useLocalSearchParams<{ host?: string; shared?: string }>()
   const router = useRouter()
   const { accent, colors } = useAppTheme()
   const styles = useMemo(() => makeStyles(colors), [colors])
   const contentStyle = useContentStyle('form')
   const by = usePhotoProvider()
-  const askable = useRef(by)
-  askable.current = by
+  const documents = useDocumentProvider()
+  // The event import can ask about a shared picture too, and gets it from here.
+  const wanted = by !== null || (Boolean(shared) && documents.photo !== null)
+  const askable = useRef(wanted)
+  askable.current = wanted
   const { question, preparing, asking, send, answer, hide } = useSendPhotos()
-  const [session] = useState(() => openPhotoPages(() => askable.current !== null))
+  const [session] = useState(() => openPhotoPages(() => askable.current))
+  /** Whether the app still has to look if shared pictures have events on them. 'ready': the screen has slid in. */
+  const guess = useRef<'done' | 'waiting' | 'ready'>('done')
   const pages = useSyncExternalStore(session.subscribe, session.get)
   const [text, setText] = useState('')
   // What the pages last put in the box, to tell it from what the user typed or corrected.
@@ -105,8 +119,8 @@ export default function ImportPhotoScreen() {
 
   // Photos that were read are here only for the service.
   useEffect(() => {
-    if (!by) session.discardRead()
-  }, [by, session])
+    if (!wanted) session.discardRead()
+  }, [wanted, session])
   useEffect(() => {
     const app = AppState.addEventListener('change', (next) => {
       if (next !== 'background') return
@@ -128,16 +142,41 @@ export default function ImportPhotoScreen() {
     }
   }
 
-  useSharedItem('pictures', {
-    arrived: async ({ files }) => {
+  /** `box`: the text in the box. When it is still that of the pages, the event import gets all that is on them. */
+  const toEvents = (box: string) => {
+    const words = box === applied.current?.text ? wholeText(session.get()) : box
+    router.replace({ pathname: '/event/import', params: { shared: moveContent({ text: words, applied: applied.current, pages: session.release() }) } })
+  }
+
+  /** Shared pictures with events on them go to the event import by themselves, once, when every page was read and nobody changed the text. */
+  const goOn = () => {
+    if (guess.current !== 'ready' || running.current || !mounted.current || !applied.current || !session.get().every((p) => p.state === 'read')) return
+    guess.current = 'done'
+    if (guessSide(wholeText(session.get()), deviceToday()) === 'events') toEvents(applied.current.text)
+  }
+
+  useSharedItem(KINDS, {
+    arrived: async (content) => {
+      if (content.kind === 'moved') {
+        applied.current = content.applied
+        session.adopt(content.pages)
+        setText(content.applied && content.text === wholeText(content.pages) ? content.applied.text : content.text)
+        return
+      }
+      guess.current = 'waiting'
       running.current = true
       setBusy(true)
       try {
-        await addPages(files.map((uri) => ({ uri })))
+        await addPages(content.files.map((uri) => ({ uri })))
       } finally {
         running.current = false
         if (mounted.current) setBusy(false)
       }
+      goOn()
+    },
+    settled: () => {
+      if (guess.current === 'waiting') guess.current = 'ready'
+      goOn()
     },
     // Text that was read, and pages that wait for it, would be lost with the screen.
     unchanged: () => text === '' && unread === 0 && replacing === null,
@@ -212,6 +251,7 @@ export default function ImportPhotoScreen() {
 
   const readPages = async () => {
     if (running.current) return
+    const own = text.trim() !== '' && text !== applied.current?.text
     running.current = true
     setBusy(true)
     setMessage(null)
@@ -222,6 +262,28 @@ export default function ImportPhotoScreen() {
       running.current = false
       if (mounted.current) setBusy(false)
     }
+    if (!own) goOn()
+  }
+
+  /** The switch: pages that nobody read yet are read first, so that the event import gets their text too. */
+  const switchToEvents = async () => {
+    if (running.current) return
+    let words = text
+    if (unread > 0) {
+      running.current = true
+      setBusy(true)
+      setMessage(null)
+      await session.readWaiting()
+      running.current = false
+      if (!mounted.current) return
+      const change = boxAfterPages(text, applied.current, session.get())
+      // Otherwise the box holds what the person wrote, and that stays.
+      if (change.kind === 'set') {
+        applied.current = change.applied
+        words = change.text
+      }
+    }
+    toEvents(words)
   }
 
   /** Every page was read on the device, and its photo is still there. */
@@ -323,6 +385,7 @@ export default function ImportPhotoScreen() {
         keyboardShouldPersistTaps="handled"
         automaticallyAdjustKeyboardInsets
       >
+        {shared ? <ImportSwitch side="recipe" disabled={busy} onSwitch={() => void switchToEvents()} /> : null}
         <Text style={styles.help}>
           Choose a photo of a printed recipe or a recipe card, or take one. A recipe on several pages can have a photo of
           each page, in order. Printed text works best; handwriting may need more corrections. You can edit everything before

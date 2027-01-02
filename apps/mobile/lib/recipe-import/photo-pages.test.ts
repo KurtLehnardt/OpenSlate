@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { NO_TEXT_MESSAGE, RECOGNISE_FAILED_MESSAGE } from './photo-flow'
-import { MAX_PHOTO_PAGES, boxAfterPages, createPhotoPages, unreadableMessage, type AppliedPages, type PhotoPage } from './photo-pages'
+import { MAX_PHOTO_PAGES, boxAfterPages, createPhotoPages, unreadableMessage, wholeText, type AppliedPages, type PhotoPage } from './photo-pages'
 
 /** Reads that the test ends by hand, so it can look at the moment in between. */
 function makeSession(texts: Record<string, string | Error> = {}, keep?: () => boolean) {
@@ -257,6 +257,47 @@ describe('page session', () => {
 })
 
 const page = (id: number, state: PhotoPage['state'], text = ''): PhotoPage => ({ id, state, uri: null, text })
+
+describe('pages that go to another screen', () => {
+  it('keep their pictures, text and order, and only the new owner removes the pictures, once', async () => {
+    const one = makeSession({}, () => true)
+    one.session.add(pictures('a', 'b'))
+    const all = one.session.readWaiting()
+    await one.endRead()
+    await one.endRead()
+    await all
+    const given = one.session.release()
+    one.session.close()
+    expect(one.session.add(pictures('late'))).toBe(1)
+    expect(one.discarded).toEqual(['late'])
+
+    const two = makeSession({}, () => true)
+    two.session.adopt(given)
+    expect(two.session.get()).toEqual(given)
+    // New pages do not take the place of the old ones.
+    two.session.add(pictures('c'))
+    expect(new Set(two.session.get().map((p) => p.id)).size).toBe(3)
+    two.session.discardRead()
+    two.session.close()
+    expect([...two.discarded].sort()).toEqual(['a', 'b', 'c'])
+  })
+
+  it('are removed when the new screen has closed already', async () => {
+    const one = makeSession()
+    one.session.add(pictures('a'))
+    const two = makeSession()
+    two.session.close()
+    two.session.adopt(one.session.release())
+    expect([two.session.get(), two.discarded]).toEqual([[], ['a']])
+  })
+
+  it('whose edges look like page numbers keep them in the whole text', () => {
+    const page = (id: number, text: string): PhotoPage => ({ id, state: 'read', uri: null, text })
+    const pages = [page(1, 'Dec 12\nConcert 6 PM\nGym\nBring a coat'), page(2, 'Dec 13\nGame 9 AM\nField 2\nBring water')]
+    expect(boxAfterPages('', null, pages)).toMatchObject({ kind: 'set', dropped: ['Dec 12', 'Dec 13'] })
+    expect(wholeText([...pages, { ...page(3, ''), state: 'empty' }])).toBe(pages.map((p) => p.text).join('\n\n'))
+  })
+})
 
 describe('unreadableMessage', () => {
   it('names the pages by their place', () => {

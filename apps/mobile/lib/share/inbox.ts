@@ -70,22 +70,24 @@ export async function nextSharedItem(): Promise<SharedOffer | null> {
   return null
 }
 
+/** With the addresses of its files instead of their names. */
+function inFolder(content: SharedContent, folder: string): SharedContent {
+  if (content.kind === 'pictures') return { ...content, files: content.files.map((file) => `${folder}/${file}`) }
+  return 'file' in content && typeof content.file === 'string' ? { ...content, file: `${folder}/${content.file}` } : content
+}
+
 /**
  * For the import screen that opened with `id` in its route: what was shared, and from now on nobody else gets it. Null for
  * any other id, so a link from outside cannot name one. 'failed': it could not be moved out of its folder, as on a full
  * disk. It stays there for the next start, and until then it is not offered again.
  */
-export function takeSharedItem<K extends SharedKind>(id: unknown, kind: K): SharedContents[K] | 'failed' | null {
+export function takeSharedItem<K extends SharedKind>(id: unknown, kinds: readonly K[]): SharedContents[K] | 'failed' | null {
   const offer = offered
-  if (!offer || offer.id !== id || offer.content.kind !== kind) return null
+  if (!offer || offer.id !== id || !(kinds as readonly SharedKind[]).includes(offer.content.kind)) return null
   offered = null
   try {
     const folder = sharedItems()?.take(offer.id)
-    if (folder) {
-      const { content } = offer
-      const own = content.kind === 'pictures' ? { ...content, files: content.files.map((file) => `${folder.replace(/\/+$/, '')}/${file}`) } : content
-      return own as SharedContents[K]
-    }
+    if (folder) return inFolder(offer.content, folder.replace(/\/+$/, '')) as SharedContents[K]
   } catch (err) {
     warn('take', err)
   }
