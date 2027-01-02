@@ -58,7 +58,8 @@ Everything is in `Library/Application Support/shared-items` of the App Group, be
 - The file of part *n* is called `<n>` with the ending that a fixed table gives its type. `item.json` holds no path and no file name, so there is none to follow.
 - `from` says that a text was the content of a text file.
 - **A later kind** needs a line for the type in the table on both sides, and a screen. The app passes over a part that it does not know and uses the others. An item in which it knows nothing is deleted. When the meaning of something that exists changes, the version goes up, and the app deletes an item of a version that it does not know.
-- When an item has several kinds, a link counts first, then a PDF or a calendar file, then a text of three or more lines, then pictures. A text of three or more lines beside a PDF goes with it. A shorter one beside a file or pictures is a caption. When a browser hands over a PDF and its address, the PDF counts.
+- When an item has several kinds, a link counts first, then a PDF or a calendar file, then a text of three or more lines, then pictures. A text of three or more lines beside a PDF goes with it. A shorter one beside a file or pictures is a caption. When a browser hands over a PDF or a calendar file and its address, the file counts.
+- A text file is read as UTF-8 or UTF-16, and otherwise with the one byte for each character of older Windows programs. A file with zeros in it is no text, and the sheet says "OpenSlate cannot read this file."
 - A PDF and a calendar file are copied as they are. The extension does not look into them, and the app finds out whether they are real. A calendar that comes as text is a calendar file for the app too.
 - Some apps share a page as text, its title with the address beside it. The app treats a text with exactly one address as a link only when nothing but a title goes with it: one line of at most 120 characters, without a second sentence and without several amounts. Every other text stays a text with all its words, because they may be the recipe. Its one address becomes the source link of the recipe in the review.
 
@@ -145,10 +146,17 @@ It deletes the folder, the drafts and what is in the caches. If that fails, the 
 | A calendar file | Import events | All its events are in the review |
 | A PDF | Import events | Its text is read on the device. Events that are found are in the review |
 | A text file | Import events | The same |
-| Another text | Recipe when it has a line that begins with "Ingredients", or two amounts such as "2 cups". Otherwise Import events when the reader of events finds one in it. In doubt Recipe | The same, or the review of the recipe |
+| Another text | Recipe or Import events, by the signs below. In doubt Recipe | The same, or the review of the recipe |
 | Pictures | Recipe, from photos. They go on to Import events by themselves when their text passes the same test | One picture is read at once, several wait for Read |
 
-**The switch.** Both import screens have "Recipe" and "Events & more" at the top when they show something that was shared, except for a link and a calendar file, which can only be one of them. The review of a recipe, which opens by itself, has the line "Not a recipe? Look for events" instead. The switch takes the text as it is in the box at that moment, with every correction, and the pages of the pictures with it, so nothing is read twice. The new screen takes the place of the old one (`lib/share/move.ts`), and both save nothing before their own button, so nothing is imported twice.
+**The signs** (`lib/share/guess.ts`), the first that fits:
+
+1. A heading "Ingredients" (also in German, Spanish and French) is a recipe. "Ingredients must be nut free" is no heading.
+2. A step such as "Bake" or "stir in" at the beginning of a sentence or of a part of it is a recipe. An invitation may have one.
+3. Two amounts such as "2 cups" are a recipe, unless a line with a day and a time stands above them, together with a word such as "potluck", "sale" or "RSVP".
+4. The words of an invitation or of a mail from school, a line with a day and a time, or an event that the reader of events finds, are for Import events. Days in German, Spanish and French count here, although the reader knows only English.
+
+**The switch.** Both import screens have "Recipe" and "Events & more" at the top when they show something that was shared, except for a link and a calendar file, which can only be one of them. The review of a recipe, which opens by itself, has the line "Not a recipe? Look for events" instead. The switch takes the text as it is in the box at that moment, with every correction, and the pages of the pictures with it, so nothing is read twice. The new screen takes the place of the old one (`lib/share/move.ts`), and both save nothing before their own button, so nothing is imported twice. Only the text goes along: when the review holds a correction or an answer of the AI service, the switch asks before it drops them. What was moved is never replaced by the next shared item, which waits.
 
 **Without AI** (`aiInThisBuild()` is false, the switch in Labs is off, or there is no key) everything in the table works the same. Chores and list items are found only by the AI service. When the reader on the device finds no event, the content stays in the box with one sentence: "No events were found. Each one needs a date, and a time or a title on the same line.", or, in a build with AI that is not set up, "No events were found. Finding chores and list items needs AI, which a parent can set up in Settings."
 
@@ -157,8 +165,13 @@ It deletes the folder, the drafts and what is in the caches. If that fails, the 
 **Files that cause trouble.**
 
 - PDF: a scan, a protected, a broken and a too large one each have their sentence of Import events, and a text that came beside the PDF stays in the box. Of more than 30 pages the first 30 are read, and a note says so.
-- Calendar file (`lib/event-import/calendar-file.ts`, with the parser of the subscribed calendars): at most 200 rows. Of a larger file the next 200 events are shown, and a note says how many there are. A series is one repeating event when OpenSlate would show it on the same days as the file, which is tried out for 400 days. Otherwise its days are shown one by one, at most 60. An event with a time zone that nobody knows has "Check the time." beside it. A file that cancels events changes nothing and says so.
-- What is on the calendar already is found by the check of Import events (title and start) and is not ticked. It looks at the OpenSlate calendar and the chosen calendar of the device, not at subscribed calendars.
+- Calendar file (`lib/event-import/calendar-file.ts`, with the parser of the subscribed calendars): at most 200 rows.
+  - Single events and series that fit into one repeating event come first, the next ones first. A note says how many events of the file are not shown.
+  - A series is one repeating event when OpenSlate would show it on the same days as the file, which is tried out for 400 days. It begins on the first day that is really shown, also when the file leaves out or moves its first day, so that the check for duplicates finds it again. Its end (UNTIL) is always the end of the last day on which it can begin, because the calendars of the device know only the day.
+  - The days of every other series share the rows that are left, the short ones first. A series that ends within 400 days is shown to its end when there is room, one that goes on for at most 60 days. Days before today are left out. Where a series was cut, its last row says so, and the note names the series with that day, at most three of them.
+  - Reading the series stops after 2 seconds. What was not read by then counts as not shown. The screen says "Reading..." before it begins.
+  - An event with a time zone that nobody knows has "Check the time." beside it. A file that cancels events changes nothing and says so.
+- What is on the calendar already is found by the check of Import events (title and start, for a series those of its first day) and is not ticked. It looks at the OpenSlate calendar and the chosen calendar of the device, not at subscribed calendars.
 - A calendar of the device cannot leave out single days of a series. Such an event can only be added to the OpenSlate calendar, and the message after Add says so.
 
 ### 3.6 What is not trusted
