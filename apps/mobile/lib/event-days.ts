@@ -35,9 +35,11 @@ export interface DatedEvent {
   all_day?: boolean | null
 }
 
+const DAY_MS = 86_400_000
+
 /** The day `n` days after `key`, by the calendar: a day of 23 or 25 hours counts as one. */
 export function addDaysTo(key: string, n: number): string {
-  return new Date(Date.parse(`${key}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10)
+  return new Date(Date.parse(`${key}T00:00:00Z`) + n * DAY_MS).toISOString().slice(0, 10)
 }
 
 const dayOf = (time: string, householdTimezone?: string): string =>
@@ -65,3 +67,14 @@ export function eventDays(event: DatedEvent, householdTimezone?: string): EventD
 
 /** Whether `day` ('YYYY-MM-DD') is one of `days`. */
 export const isOnDay = ({ first, last }: EventDays, day: string): boolean => first <= day && day <= last
+
+/** Which of the event's days `day` is, from 1: for `days.last` that is how many there are. */
+export const dayNumber = (days: EventDays, day: string): number =>
+  (Date.parse(`${day}T00:00:00Z`) - Date.parse(`${days.first}T00:00:00Z`)) / DAY_MS + 1
+
+/**
+ * Whether an event that is on `day` leaves nothing of it free: an all-day one, or one from midnight to 23:59 or later.
+ * The times are the household's wall clock.
+ */
+export const coversDay = ({ start_time, end_time, all_day }: DatedEvent, day: string): boolean =>
+  !!all_day || (start_time <= `${day}T00:00:00` && !!end_time && end_time >= `${day}T23:59:00`)

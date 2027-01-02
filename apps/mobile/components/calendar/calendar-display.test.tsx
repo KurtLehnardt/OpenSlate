@@ -79,7 +79,8 @@ vi.mock('../../hooks/useTimeFormat', () => {
   const formatTimeRange = () => 'times'
   const formatHour = (n: number) => `${n}h`
   const formatTime = () => 'time'
-  return { useTimeFormat: () => ({ preference: '24h', formatTime, formatTimeRange, formatHour }) }
+  const formatHHmm = (v: string) => v
+  return { useTimeFormat: () => ({ preference: '24h', formatTime, formatTimeRange, formatHHmm, formatHour }) }
 })
 
 const { default: MonthView } = await import('./MonthView')
@@ -352,6 +353,28 @@ describe.each(['light', 'dark', 'high-contrast'])('dim past events, %s', (theme)
     const initial = (title: string) => textEl(labelled(host, title), 'R')
     expect([style(initial('Swim lesson').parentElement).backgroundColor, style(initial('Swim lesson')).color]).toEqual([quiet.fill, quiet.text])
     expect(style(initial('Pizza night').parentElement).backgroundColor).toBe(MEMBER_COLORS[0])
+  })
+
+  it('schedule: an event of several days, on all of them once all of it is over', () => {
+    const trip = event('trip', 'Ski trip', '2026-12-25T18:00:00', '2026-12-27T11:00:00', { location: 'Alta' })
+    const over = event('fair', 'Fair', '2026-12-24T00:00:00', '2026-12-25T23:59:59', { all_day: true })
+    const picked: unknown[] = []
+    const { host } = schedule({ dimPast: true, events: [over, trip], onSelectEvent: (e: unknown) => picked.push(e) })
+    const rows = (title: string) => Array.from(host.querySelectorAll<HTMLElement>(`[aria-label^="${title}, "]`))
+    expect(rows('Ski trip').map((r) => [r.closest('[data-day]')!.getAttribute('data-day'), r.getAttribute('aria-label')])).toEqual([
+      ['2026-12-25', 'Ski trip, From 18:00, day 1 of 3, at Alta'],
+      ['2026-12-26', 'Ski trip, All day, day 2 of 3, at Alta'],
+      ['2026-12-27', 'Ski trip, Until 11:00, day 3 of 3, at Alta'],
+    ])
+    // It is the 26th: the trip goes on, so none of its rows is past, as in the month and the week.
+    expect(rows('Ski trip').map((r) => style(r.firstElementChild).backgroundColor)).toEqual([RED, RED, RED])
+    // The list starts on the 25th: the fair began the day before.
+    expect(rows('Fair').map((r) => r.getAttribute('aria-label'))).toEqual(['Fair, All day, day 2 of 2'])
+    expect(style(rows('Fair')[0].firstElementChild)).toMatchObject({ borderWidth: 2, borderColor: RED })
+    // Every row opens the event itself.
+    for (const row of rows('Ski trip')) act(() => row.click())
+    expect(picked).toEqual([trip, trip, trip])
+    expect(picked.every((e) => e === trip)).toBe(true)
   })
 
   it('schedule: title, place and dot are quieter', () => {

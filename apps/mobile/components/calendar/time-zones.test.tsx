@@ -42,7 +42,7 @@ vi.mock('../../hooks/useLayoutWidth', () => ({ useLayoutWidth: () => [750, () =>
 vi.mock('../../hooks/useReduceMotion', () => ({ useReduceMotion: () => true }))
 vi.mock('../../hooks/useTimeFormat', () => {
   const formatTime = () => 'time'
-  return { useTimeFormat: () => ({ preference: '24h', formatTime, formatTimeRange: formatTime, formatHour: (n: number) => `${n}h` }) }
+  return { useTimeFormat: () => ({ preference: '24h', formatTime, formatTimeRange: formatTime, formatHHmm: (v: string) => v, formatHour:(n: number) => `${n}h` }) }
 })
 
 const { default: MonthView } = await import('./MonthView')
@@ -114,6 +114,8 @@ function seenOn(e: Event, household: string): Record<string, number[]> {
   return {
     month: once(monthView([e], household), (host) => DAYS.filter((d) => cell(host, d).getAttribute('aria-label')!.endsWith(', 1 event'))),
     pane: DAYS.filter((d) => once(createElement(ScheduleView, { ...views, events: [e], selectedDate: new Date(2027, 2, d), singleDay: true }), (host) => named(host).length > 0)),
+    // From the 1st to the 31st.
+    schedule: once(createElement(ScheduleView, { ...views, events: [e], selectedDate: new Date(2027, 2, 2, 12) }), (host) => named(host).map((el) => Number(el.closest('[data-day^="2027-03-"]')!.getAttribute('data-day')!.slice(8)))),
     day: DAYS.filter((d) => once(createElement(DayView, { ...views, events: [e], selectedDate: new Date(2027, 2, d), onDayChange: noop }), (host) => named(host).length > 0)),
     week: [0, 7, 14, 21, 28].flatMap((w) =>
       once(
@@ -146,7 +148,7 @@ const PAIRS: [name: string, device: string, household: string][] = [
 describe.each(PAIRS)('the household is %s', (_name, device, household) => {
   it.each(EVENTS.map(([e, days]) => [e.title, e, days] as const))('%s is on its days in every view', (_title, e, days) => {
     deviceIn(device)
-    expect(seenOn(e, household)).toEqual({ month: days, pane: days, day: days, week: days })
+    expect(seenOn(e, household)).toEqual({ month: days, pane: days, schedule: days, day: days, week: days })
   })
 
   it('only what goes on over days is a bar in the month', () => {
