@@ -79,8 +79,8 @@ export async function discardBody(res: Response): Promise<void> {
 
 /**
  * Requests an image URL with each token in turn and then without one, and
- * returns the first successful answer, or the last one. Null when the URL is
- * not on one of Google's image servers; nothing is requested then. A redirect
+ * returns the first successful answer, or the last one. Null when googleMediaUrl
+ * does not accept the URL; nothing is requested then. A redirect
  * comes back as a 3xx answer.
  */
 export async function requestGoogleMedia(
@@ -109,7 +109,17 @@ export async function requestGoogleMedia(
 
 export type GoogleImageDownload =
   | { ok: true; bytes: Uint8Array<ArrayBuffer>; contentType: string; extension: string }
-  | { ok: false; reason: 'host' | 'status' | 'type' | 'size'; status?: number }
+  /** Not requested. `host` is for the log: null when the text is not a URL. */
+  | { ok: false; reason: 'address'; host: string | null }
+  | { ok: false; reason: 'status' | 'type' | 'size'; status?: number }
+
+function hostOf(url: string): string | null {
+  try {
+    return new URL(url).hostname
+  } catch {
+    return null
+  }
+}
 
 /** Downloads one picture to store. Rejects on a network error or at the deadline. */
 export async function downloadGoogleImage(
@@ -118,7 +128,7 @@ export async function downloadGoogleImage(
   { maxBytes = MAX_MEDIA_BYTES, timeoutMs = MEDIA_TIMEOUT_MS }: { maxBytes?: number; timeoutMs?: number } = {}
 ): Promise<GoogleImageDownload> {
   const res = await requestGoogleMedia(url, [token], AbortSignal.timeout(timeoutMs))
-  if (!res) return { ok: false, reason: 'host' }
+  if (!res) return { ok: false, reason: 'address', host: hostOf(url) }
   if (!res.ok) {
     await discardBody(res)
     return { ok: false, reason: 'status', status: res.status }

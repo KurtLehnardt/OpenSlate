@@ -755,6 +755,14 @@ export async function importFromGooglePhotos(
       // Download the photo using the baseUrl (add size param for reasonable quality)
       const downloadUrl = `${item.baseUrl}=d` // =d for original, =w2048-h2048 for sized
       const download = await downloadGoogleImage(downloadUrl, token)
+      if (!download.ok && download.reason === 'address') {
+        console.error(
+          'Google Photos item %s: address not accepted, host %s',
+          JSON.stringify(item.id),
+          JSON.stringify(download.host)
+        )
+        continue
+      }
       if (!download.ok) {
         console.error(
           'Failed to download Google Photos item %s: %s',

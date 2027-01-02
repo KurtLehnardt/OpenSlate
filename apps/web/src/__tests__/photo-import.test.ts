@@ -260,8 +260,17 @@ describe('log lines', () => {
   })
 
   it('Google Photos download', async () => {
-    await importPhotos(photo({ id, baseUrl: 'https://example.com/a' }))
+    fetchMock.mockResolvedValue(new Response('', { status: 404 }))
+    await importPhotos(photo({ id }))
     expectLogged('Failed to download Google Photos item %s: %s')
+  })
+
+  it.each([
+    ['https://example.com/secret', '"example.com"'],
+    ['a\nb', 'null'],
+  ])('Google Photos address not accepted: names the host only (%j)', async (baseUrl, host) => {
+    await importPhotos(photo({ id, baseUrl }))
+    expect(errorLog.mock.calls).toEqual([['Google Photos item %s: address not accepted, host %s', quoted, host]])
   })
 
   it('Google Photos upload', async () => {

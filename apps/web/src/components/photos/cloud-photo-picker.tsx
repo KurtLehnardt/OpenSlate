@@ -27,6 +27,17 @@ interface PickerMediaItem {
   }
 }
 
+/** Says how an import ended. Photos that were skipped are never a plain success. */
+function announceImport(imported: number, chosen: number) {
+  if (imported === 0) {
+    toast.error('No photos were imported')
+  } else if (imported < chosen) {
+    toast.warning(`Imported ${imported} of ${chosen} photos`)
+  } else {
+    toast.success(`Imported ${imported} photo${imported !== 1 ? 's' : ''}`)
+  }
+}
+
 interface CloudPhotoPickerProps {
   householdId: string
   memberId: string
@@ -187,7 +198,7 @@ function DriveImagePicker({
       if (result.error) {
         toast.error(result.error)
       } else {
-        toast.success(`Imported ${result.imported} photo${result.imported !== 1 ? 's' : ''}`)
+        announceImport(result.imported, selected.size)
         setSelected(new Set())
         onImported()
       }
@@ -448,7 +459,7 @@ function GooglePhotosPickerView({
       if (result.error) {
         toast.error(result.error)
       } else {
-        toast.success(`Imported ${result.imported} photo${result.imported !== 1 ? 's' : ''}`)
+        announceImport(result.imported, items.length)
         setSelected(new Set())
         setMediaItems([])
         setPhase('idle')

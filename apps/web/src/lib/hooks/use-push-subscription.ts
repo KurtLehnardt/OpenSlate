@@ -15,7 +15,8 @@ function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuffer> {
 }
 
 interface UsePushSubscriptionOptions {
-  onSubscribe?: (subscription: PushSubscription) => Promise<void>
+  /** Saves the subscription; resolves to false when the server did not take it. */
+  onSubscribe?: (subscription: PushSubscription) => Promise<boolean>
   onUnsubscribe?: (endpoint: string) => Promise<void>
 }
 
@@ -65,11 +66,15 @@ export function usePushSubscription(options: UsePushSubscriptionOptions = {}) {
         applicationServerKey: urlBase64ToUint8Array(vapidKey),
       })
 
-      if (options.onSubscribe) {
-        await options.onSubscribe(subscription)
+      // Not saved means no notifications: drop the browser's subscription too,
+      // or the switch would show "on" again after a reload.
+      let saved = false
+      try {
+        saved = options.onSubscribe ? await options.onSubscribe(subscription) : true
+      } finally {
+        if (!saved) await subscription.unsubscribe().catch(() => false)
+        setIsSubscribed(saved)
       }
-
-      setIsSubscribed(true)
     } finally {
       setLoading(false)
     }
