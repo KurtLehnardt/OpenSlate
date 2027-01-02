@@ -4,6 +4,12 @@ import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { getActiveDriveToken } from '@/lib/google-drive'
+import {
+  MEDIA_TIMEOUT_MS,
+  downloadGoogleImage,
+  importImageType,
+  readLimitedBody,
+} from '@/lib/google-media-fetch'
 import { decrypt } from '@/lib/crypto'
 import {
   checkPhotoCount,
@@ -639,41 +645,34 @@ export async function importFromGoogleDrive(
 
   for (const fileId of fileIds) {
     try {
+      const fileUrl = `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}`
+      const request = {
+        headers: { Authorization: `Bearer ${accessToken}` },
+        signal: AbortSignal.timeout(MEDIA_TIMEOUT_MS),
+      }
+
       // Get file metadata to determine mime type
-      const metaRes = await fetch(
-        `https://www.googleapis.com/drive/v3/files/${fileId}?fields=name,mimeType,size`,
-        { headers: { Authorization: `Bearer ${accessToken}` } }
-      )
+      const metaRes = await fetch(`${fileUrl}?fields=name,mimeType,size`, request)
       if (!metaRes.ok) continue
       const meta = await metaRes.json()
+      const type = importImageType(meta.mimeType)
+      if (!type) continue
 
       // Download file content
-      const dlRes = await fetch(
-        `https://www.googleapis.com/drive/v3/files/${fileId}?alt=media`,
-        { headers: { Authorization: `Bearer ${accessToken}` } }
-      )
+      const dlRes = await fetch(`${fileUrl}?alt=media`, request)
       if (!dlRes.ok) continue
+      const bytes = await readLimitedBody(dlRes)
+      if (!bytes) continue
 
-      const blob = await dlRes.blob()
+      const blob = new Blob([bytes], { type: type.contentType })
       const uuid = crypto.randomUUID()
-
-      // Determine extension from mime type
-      const extMap: Record<string, string> = {
-        'image/jpeg': 'jpg',
-        'image/png': 'png',
-        'image/webp': 'webp',
-        'image/gif': 'gif',
-        'image/heic': 'heic',
-        'image/heif': 'heif',
-      }
-      const ext = extMap[meta.mimeType] || 'jpg'
-      const storagePath = `media/${householdId}/${uuid}.${ext}`
+      const storagePath = `media/${householdId}/${uuid}.${type.extension}`
 
       // Upload to Supabase Storage
       const { error: uploadError } = await admin.storage
         .from('media')
         .upload(storagePath, blob, {
-          contentType: meta.mimeType || 'image/jpeg',
+          contentType: type.contentType,
           upsert: false,
         })
       if (uploadError) continue
@@ -755,30 +754,21 @@ export async function importFromGooglePhotos(
     try {
       // Download the photo using the baseUrl (add size param for reasonable quality)
       const downloadUrl = `${item.baseUrl}=d` // =d for original, =w2048-h2048 for sized
-      const headers: Record<string, string> = {}
-      if (token) headers['Authorization'] = `Bearer ${token}`
-
-      const dlRes = await fetch(downloadUrl, { headers })
-      if (!dlRes.ok) {
-        // Try without auth (some URLs are semi-public during session)
-        const retryRes = await fetch(downloadUrl)
-        if (!retryRes.ok) {
-          console.error(`Failed to download Google Photos item ${item.id}: ${dlRes.status}`)
-          continue
-        }
-        var blob = await retryRes.blob()
-      } else {
-        var blob = await dlRes.blob()
+      const download = await downloadGoogleImage(downloadUrl, token)
+      if (!download.ok) {
+        console.error(`Failed to download Google Photos item ${item.id}: ${download.status ?? download.reason}`)
+        continue
       }
 
+      // The type is the one Google answered with, not the one the client named.
+      const blob = new Blob([download.bytes], { type: download.contentType })
       const uuid = crypto.randomUUID()
-      const ext = item.mimeType?.includes('png') ? 'png' : 'jpg'
-      const storagePath = `media/${householdId}/${uuid}.${ext}`
+      const storagePath = `media/${householdId}/${uuid}.${download.extension}`
 
       const { error: uploadError } = await admin.storage
         .from('media')
         .upload(storagePath, blob, {
-          contentType: item.mimeType || 'image/jpeg',
+          contentType: download.contentType,
           upsert: false,
         })
       if (uploadError) {
