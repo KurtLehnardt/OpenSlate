@@ -55,11 +55,36 @@ describe('the demo household', () => {
     expect(lists.map((l) => l.name)).toEqual(DEMO_LISTS.map((l) => l.name))
     expect(lists[0].items.filter((i) => i.checked)).toHaveLength(4)
 
-    const meals = await repos.meals.listRange(household.id, addDays(today, -3), addDays(today, 14))
+    const meals = await repos.meals.listRange(household.id, addDays(today, -6), addDays(today, 14))
     expect(meals).toHaveLength(DEMO_MEALS.length)
-    expect(meals.filter((m) => !m.recipe_id).map((m) => m.title)).toEqual(['Leftovers'])
+    // Only the short words have no recipe.
+    expect(meals.filter((m) => !m.recipe_id).map((m) => m.title).sort()).toEqual(DEMO_MEALS.filter((m) => !m.recipe).map((m) => m.title).sort())
     expect(await repos.recipes.list(household.id)).toHaveLength(16)
     expect(await count('pantry_items')).toBeGreaterThan(3)
+  })
+
+  // The screenshots show the current week of the calendar (from Sunday) and of the meal plan (from Monday).
+  it.each([0, 1, 2, 3, 4, 5, 6])('fills both weeks, made %i days after a Sunday', async (later) => {
+    const now = new Date(Date.parse('2026-12-27T17:00:00.000Z') + later * 86_400_000)
+    await create(now)
+    const today = toWallClock(now, timezone).slice(0, 10)
+    const sunday = addDays(today, -later)
+    const rows = await d.all<{ start_time: string; recurrence_rule: string | null }>('SELECT start_time, recurrence_rule FROM events WHERE all_day = 0')
+    for (let i = 0; i < 7; i++) {
+      const day = addDays(sunday, i)
+      const morning = rows.filter((e) => {
+        // Stored as the clock of the household: 'YYYY-MM-DDTHH:mm:ss'.
+        const first = e.start_time.slice(0, 10)
+        const weeks = (Date.parse(day) - Date.parse(first)) / (7 * 86_400_000)
+        const onDay = e.recurrence_rule ? weeks >= 0 && Number.isInteger(weeks) : first === day
+        return onDay && e.start_time.slice(11, 16) <= '12:00'
+      })
+      expect(morning.length, day).toBeGreaterThan(0)
+    }
+    const household = (await repos.households.get())!
+    const monday = addDays(today, -((later + 6) % 7))
+    const dinners = (await repos.meals.listRange(household.id, monday, addDays(monday, 6))).filter((m) => m.meal_type === 'dinner')
+    expect(dinners.map((m) => m.date).sort()).toEqual(Array.from({ length: 7 }, (_, i) => addDays(monday, i)))
   })
 
   it('finishes the setup: an iPad shows Today and is the shared display, an iPhone is personal', async () => {
