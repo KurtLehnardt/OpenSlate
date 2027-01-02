@@ -28,6 +28,7 @@ enum ShareInput {
     case pdf, calendar
 
     var type: UTType { self == .pdf ? .pdf : UTType("com.apple.ical.ics") ?? .calendarEvent }
+    var ending: String { self == .pdf ? "pdf" : "ics" }
     var mime: String { self == .pdf ? "application/pdf" : "text/calendar" }
     var most: Int { self == .pdf ? maxPdf : maxCalendar }
   }
@@ -59,8 +60,9 @@ enum ShareInput {
     var longLink = false
     for provider in providers where has(provider, .url) && !has(provider, .fileURL) {
       guard let link = await link(provider) else { continue }
-      // A browser that shows a PDF can hand over its address and the file. Only the file can be read.
-      if URL(string: link)?.pathExtension.lowercased() == "pdf", documents.contains(where: { $0.1 == .pdf }) { continue }
+      // A browser that shows a PDF or a calendar file can hand over its address and the file. Only the file can be read.
+      let ending = URL(string: link)?.pathExtension.lowercased()
+      if documents.contains(where: { $0.1.ending == ending }) { continue }
       if link.utf8.count <= maxLink { return try await add(to: items) { _ in [.link(link)] } }
       longLink = true
     }
@@ -196,12 +198,22 @@ enum ShareInput {
       // Four bytes are the longest character.
       guard size <= maxText * 4 else { return .failure(.longText) }
       var encoding = String.Encoding.utf8
-      return .success((try? String(contentsOf: url, encoding: .utf8)) ?? (try? String(contentsOf: url, usedEncoding: &encoding)))
+      return .success((try? String(contentsOf: url, encoding: .utf8)) ?? (try? String(contentsOf: url, usedEncoding: &encoding)) ?? oldText(url))
     }
     if let text = try read?.get() { return text }
     let item = await object(provider, .plainText)
-    if let data = item as? Data, data.count <= maxText * 4 { return String(data: data, encoding: .utf8) }
-    return item as? String ?? (item as? NSAttributedString)?.string
+    if let data = item as? Data, data.count <= maxText * 4, let text = String(data: data, encoding: .utf8) { return text }
+    if let text = item as? String ?? (item as? NSAttributedString)?.string { return text }
+    // The ending says that it is a text, and it is none.
+    if isTextFile(provider) { throw Problem.unreadableFile }
+    return nil
+  }
+
+  /// A text file of an older program: one byte for each character, as Windows wrote it in Western Europe and America. Any
+  /// bytes can be read that way, but no text has a zero in it.
+  private static func oldText(_ file: URL) -> String? {
+    guard let data = try? Data(contentsOf: file), !data.contains(0) else { return nil }
+    return String(data: data, encoding: .windowsCP1252) ?? String(data: data, encoding: .isoLatin1)
   }
 
   // MARK: - Pictures

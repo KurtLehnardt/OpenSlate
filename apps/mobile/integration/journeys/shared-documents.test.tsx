@@ -6,6 +6,7 @@
 import { act } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { fakeItems, type FakeItems } from '../../lib/share/testing/fake-items'
+import { withDeviceCalendar } from '../dataflow/fixture'
 import type { App } from '../harness/app'
 import { fakeFs } from '../harness/files'
 import { longText, typeLong } from '../harness/long-text'
@@ -139,11 +140,64 @@ describe('a calendar file', () => {
     expect(events(app)).toEqual([BOTH[0]])
   })
 
+  const CHESS = ['SUMMARY:Chess club', 'DTSTART;TZID=America/New_York:20261208T160000', 'DURATION:PT1H', 'RRULE:FREQ=WEEKLY']
+
+  it('whose first day is left out is known when it is shared again', async () => {
+    const { app, items } = await open({ file: ics([...CHESS, 'EXDATE;TZID=America/New_York:20261208T160000']) })
+    await share(app, items, 1, calendar)
+    await app.press('Add 1 event')
+    await settle(app)
+    await app.press('Done')
+    await share(app, items, 2, calendar)
+    expect(app.screen.text()).toContain('Already on your calendar')
+    expect(app.screen.getByLabel(/^Add/).getAttribute('aria-disabled')).toBe('true')
+    expect(events(app)).toEqual([{ title: 'Chess club', start_time: '2026-12-15T16:00:00' }])
+  })
+
+  const WITHOUT_A_DAY = ics([...CHESS, 'EXDATE;TZID=America/New_York:20261222T160000'])
+
+  it('keeps the days that it leaves out when the event was changed in the form', async () => {
+    const { app, items } = await open({ file: WITHOUT_A_DAY })
+    await share(app, items, 1, calendar)
+    await app.press('Edit details of Chess club')
+    await app.type('Event title', 'Chess')
+    await app.press('Save event')
+    await settle(app)
+    await app.press('Add 1 event')
+    await settle(app)
+    expect(app.db.all('SELECT title, exdates FROM events')).toEqual([{ title: 'Chess', exdates: '["2026-12-22T16:00:00"]' }])
+  })
+
+  it('with a series that leaves out days does not go to a calendar of the device, which would show them', async () => {
+    const { app, items } = await open({ file: WITHOUT_A_DAY, kv: { 'calendar.device.selected': '["ek-work"]', 'calendar.device.target': 'ek-work' } })
+    withDeviceCalendar(app.natives)
+    await share(app, items, 1, calendar)
+    expect(app.screen.getByLabel('Work, iCloud').getAttribute('aria-selected')).toBe('true')
+    await app.press('Add 1 event')
+    await settle(app)
+    expect(app.screen.text()).toContain('1 could not be added: Chess club (It leaves out some days, which only the OpenSlate calendar can do.)')
+    expect([app.natives.calendar.events.filter((e) => e.title === 'Chess club'), events(app)]).toEqual([[], []])
+  })
+
+  it('says that it reads before it reads', async () => {
+    const { app, items } = await open({ file: ics(CONCERT) })
+    await appState(app, 'background')
+    items.add(1, calendar)
+    await appState(app, 'active')
+    const seen: string[] = []
+    for (let i = 0; i < 60 && !app.screen.text().includes('1 event found'); i++) {
+      seen.push(app.screen.text().includes('Reading...') ? 'reading' : 'nothing')
+      await app.advance(25)
+    }
+    expect(app.screen.text()).toContain('1 event found')
+    expect(seen.at(-1)).toBe('reading')
+  })
+
   it('with thousands of events shows the next ones and says so', async () => {
     const day = (i: number) => new Date(Date.UTC(2026, 0, 1 + (i % 700))).toISOString().slice(0, 10).replace(/-/g, '')
     const { app, items } = await open({ file: ics(...Array.from({ length: 5000 }, (_, i) => [`SUMMARY:Lesson ${i}`, `DTSTART:${day(i)}T150000`])) })
     await share(app, items, 1, calendar)
-    expect(app.screen.text()).toContain('This file has 5,000 events. The next 200 are shown.')
+    expect(app.screen.text()).toContain('This file has 5,000 events. The next 200 are shown, 4,800 are not.')
     expect(app.screen.text()).toContain('200 events found')
   })
 
@@ -266,6 +320,41 @@ describe('the switch', () => {
     expect([at(app), longText(app, EVENTS)]).toEqual(['/event/import', SOUP])
   })
 
+  it('asks before it drops what was corrected in the review of the events', async () => {
+    const { app, items } = await open()
+    await share(app, items, 1, text(SCHEDULE))
+    await app.type('Title of Winter concert', 'Concert, bring cookies')
+    await app.press('Recipe')
+    await app.answerAlert('Keep editing')
+    await settle(app)
+    expect([at(app), has(app, 'Title of Concert, bring cookies')]).toEqual(['/event/import', true])
+    await app.press('Recipe')
+    await app.answerAlert('Discard')
+    await settle(app)
+    expect(at(app)).toBe('/recipe/new')
+  })
+
+  it('the next shared item does not take the place of what somebody typed, on either side', async () => {
+    const { app, items } = await open()
+    await share(app, items, 1, text(SCHEDULE))
+    await app.press('Back to the text')
+    await typeLong(app, EVENTS, '12/14')
+    await share(app, items, 2, text(SCHEDULE))
+    expect([at(app), longText(app, EVENTS), items.items.size]).toEqual(['/event/import', '12/14', 1])
+
+    await app.press('Recipe')
+    await settle(app)
+    await app.answerAlert(/^(OK)?$/)
+    await settle(app)
+    await share(app, items, 3, text(SCHEDULE))
+    expect([at(app), longText(app, 'Recipe text to import'), items.items.size]).toEqual(['/recipe/import', '12/14', 2])
+    // They come when the person has left the screen.
+    await app.press('Back')
+    await settle(app)
+    await settle(app)
+    expect([at(app), app.screen.text().includes('2 events found'), items.items.size]).toEqual(['/event/import', true, 1])
+  })
+
   it('is not there when nothing was shared', async () => {
     const { app } = await open()
     await app.navigate('/event/import')
@@ -319,6 +408,27 @@ describe('pictures', () => {
   })
 })
 
+describe('pictures with events whose text somebody corrected', () => {
+  it('do not go on by themselves when the last one is read', async () => {
+    const pages = [SCHEDULE, '', 'Dec 20 Game 9:00 AM']
+    const recognizeAsync = async () => ({ width: 3000, height: 4000, blocks: (pages.shift() ?? '').split('\n').filter(Boolean).map((line, i) => ({ text: line, x: 0.1, y: 0.1 + i * 0.03, width: 0.8, height: 0.02 })) })
+    const { app, items } = await open({ textRecognition: { recognizeAsync } })
+    await share(app, items, 1, picture, picture)
+    await app.press('Read 2 pages')
+    await settle(app)
+    // One page could not be read, so the screen stays.
+    expect([at(app), pages.length]).toEqual(['/recipe/import-photo', 1])
+    await typeLong(app, 'Recipe text read from the photos', 'My own words')
+    await app.press('Remove page 2')
+    app.natives.pickers.photos.push(['next.jpg'])
+    await app.press('Add another page from your library')
+    await app.press('Read the page')
+    await settle(app)
+    expect([at(app), pages.length]).toEqual(['/recipe/import-photo', 0])
+    expect(longText(app, /^Recipe text/)).toMatch(/^My own words\n+Dec 20 Game/)
+  })
+})
+
 describe('with the AI service', () => {
   const both = () => consent({ documents: { version: 1, at: '2026-12-01T10:00:00.000Z' } })
   const requests = () => fake!.asked.filter((a) => a.url.includes('/v1/messages'))
@@ -343,6 +453,25 @@ describe('with the AI service', () => {
     await settle(app)
     expect(requests()).toHaveLength(1)
     expect(app.screen.text()).toContain('1 chore found')
+  })
+
+  it('the switch asks before it drops an answer, which can have cost something', async () => {
+    const { app, items } = await open({ key: KEY, kv: both() })
+    fake!.reply = () => answerOf(ANSWER)
+    await share(app, items, 1, textFile('Return the form'))
+    await app.press('Read the text with Claude')
+    await settle(app)
+    await app.press('Send text')
+    await pinIfAsked(app)
+    await settle(app)
+    await app.press('Recipe')
+    await app.answerAlert('Keep editing')
+    expect([at(app), app.screen.text().includes('1 chore found')]).toEqual(['/event/import', true])
+    await app.press('Recipe')
+    await app.answerAlert('Discard')
+    await settle(app)
+    expect(at(app)).not.toBe('/event/import')
+    expect(requests()).toHaveLength(1)
   })
 
   it('a text without a date says what the app can do alone, and the button for the service is there', async () => {

@@ -297,6 +297,9 @@ func input(_ base: URL) async throws {
   check("a longer one is kept with it", try await shared([file(pdf, .pdf), text("Hello\nthe plan\nis here")]).1 == [pdfPart, ["kind": "text", "text": "Hello\nthe plan\nis here"]])
   check("the address of a page wins over its PDF", try await shared([link(page), file(pdf, .pdf)]).1 == [["kind": "link", "url": page]])
   check("the PDF wins over its own address", try await shared([link("https://www.example.com/plan.PDF"), file(pdf, .pdf)]).1 == [pdfPart])
+  let calendarPart = ["kind": "file", "type": "text/calendar"]
+  check("a calendar file wins over its own address", try await shared([link("https://www.example.com/team.ics?week=1"), file(calendar, calendarType)]).1 == [calendarPart])
+  check("the address of another file wins", try await shared([link("https://www.example.com/team.ics"), file(pdf, .pdf)]).1.first?["kind"] == "link")
   check("the address of a PDF alone is an address", try await shared([link("https://www.example.com/plan.pdf")]).1.first?["kind"] == "link")
   for several in [[file(pdf, .pdf), file(pdf, .pdf)], [file(pdf, .pdf), file(calendar, calendarType)], [file(pdf, .pdf), picture(small, .png)], [file(pdf, .pdf), file(list, .plainText, address: true)]] {
     let (problem, _, place) = try await shared(several)
@@ -307,6 +310,18 @@ func input(_ base: URL) async throws {
   check("a text file says that it is one", try await shared([file(list, .plainText, address: true)]).1 == fromFile)
   check("also when only its name says so", try await shared([file(list, .plainText, name: "list.txt")]).1 == fromFile)
   check("a marked text with a name is none", try await shared([file(list, .plainText, name: "Mr. Soup")]).1.first?["from"] == nil)
+  let words = "Elternabend f\u{FC}r alle\n12. M\u{E4}rz \u{2013} 19 Uhr"
+  for encoding in [String.Encoding.windowsCP1252, .utf16] {
+    let old = base.appendingPathComponent("old.txt")
+    try words.data(using: encoding)!.write(to: old)
+    let (problem, found, _) = try await shared([file(old, .plainText, address: true)])
+    if problem != nil || found != [["kind": "text", "text": words, "from": "file"]] { print("FAIL text file \(encoding)") }
+  }
+  check("a text file of an older program is read too", true)
+  let binary = base.appendingPathComponent("binary.txt")
+  try Data([0xFF, 0x00, 0xD8, 0x00, 0x00, 0x81]).write(to: binary)
+  let noText = try await shared([file(binary, .plainText, address: true)])
+  check("a text file that is none says so", noText.0 == .unreadableFile && names(noText.2.root).isEmpty)
   for (type, most) in [(UTType.pdf, ShareInput.maxPdf), (calendarType, ShareInput.maxCalendar)] {
     let edge = base.appendingPathComponent("edge-\(most)")
     try hollow(edge, most)

@@ -56,7 +56,7 @@ import {
   addAllLabel, addExtras, countWords, renameExtra, reviewOfSuggestions, selectedExtras, setAllExtras, toggleExtra, undoExtras,
   type ExtraItem, type ExtraRef,
 } from '../../lib/event-import/extras'
-import { CALENDAR_UNREADABLE, readCalendarFile } from '../../lib/event-import/calendar-file'
+import { CALENDAR_UNREADABLE, readCalendarFile, type CalendarFile } from '../../lib/event-import/calendar-file'
 import { SERVICE_HINT, foundNotes, noEventsText, nothingFoundText, readPhotoLabel, readTextLabel, readingDocumentText } from '../../lib/event-import/service-words'
 import type { SkippedLine } from '../../lib/event-import/types'
 import { GROCERIES_LIST_NAME } from '../../lib/list-types'
@@ -72,6 +72,8 @@ import { moveContent, type MovedContent } from '../../lib/share/move'
 type Phase = 'source' | 'review' | 'added'
 
 const MAX_SKIPPED_SHOWN = 8
+/** Enough for the screen to draw once. */
+const BUSY_SHOWN_MS = 50
 
 const KINDS = ['text', 'pdf', 'calendar'] as const
 type Arrived = SharedContents[(typeof KINDS)[number]] | MovedContent
@@ -125,6 +127,8 @@ export default function ImportEventsScreen() {
   const [listId, setListId] = useState<string | null>(null)
   /** Whether the review shows what the AI service found, or what the app found itself. */
   const [byService, setByService] = useState(false)
+  /** The person corrected something in the review. */
+  const edited = useRef(false)
   const provider = useDocumentProvider()
   const { question, preparing, asking, sendText, sendPhoto, answer, hide } = useSendDocument()
   const editorVisible = usePresented(editingId !== null)
@@ -242,6 +246,7 @@ export default function ImportEventsScreen() {
         setMessage(noEventsText(aiInThisBuild() && !provider.text))
         return
       }
+      edited.current = false
       // The duplicate check runs in the effect below, so it also runs again when the calendar to add to changes.
       setExisting(new Set())
       setDays(candidateDays(parsed.candidates))
@@ -260,12 +265,24 @@ export default function ImportEventsScreen() {
 
   // ---- What was shared from another app ----
 
-  const showCalendar = (words: string | null) => {
-    const file = words === null ? null : readCalendarFile(words, householdTodayKey(tz), tz ?? deviceTimeZone())
+  const showCalendar = async (words: string | null) => {
+    running.current = true
+    setBusy(true)
+    let file: CalendarFile | null = null
+    try {
+      // A large file holds the screen while it is read, so the screen says first that it reads.
+      await new Promise((resolve) => setTimeout(resolve, BUSY_SHOWN_MS))
+      if (words !== null) file = readCalendarFile(words, householdTodayKey(tz), tz ?? deviceTimeZone())
+    } finally {
+      running.current = false
+      if (mounted.current) setBusy(false)
+    }
+    if (!mounted.current) return
     if (file?.kind !== 'events') {
       setMessage(file?.message ?? CALENDAR_UNREADABLE)
       return
     }
+    edited.current = false
     setExisting(new Set())
     setDays(file.days)
     setItems(file.items)
@@ -332,12 +349,23 @@ export default function ImportEventsScreen() {
     running: () => running.current,
   })
 
+  /** The switch. Only the text goes along, so it asks first when the review holds more than can be found in it again. */
+  const switchToRecipe = () => {
+    if (phase !== 'review' || !(edited.current || byService)) {
+      toRecipe()
+      return
+    }
+    Alert.alert(edited.current ? 'Discard your changes?' : 'Discard what was found?', 'The recipe import gets only the text.', [
+      { text: 'Keep editing', style: 'cancel' },
+      { text: 'Discard', style: 'destructive', onPress: () => !running.current && mounted.current && toRecipe() },
+    ])
+  }
   const toRecipe = () => {
     const given = pages.release()
     const pathname = given.length > 0 ? '/recipe/import-photo' : '/recipe/import'
     router.replace({ pathname, params: { shared: moveContent({ text, pages: given, applied: applied.current }) } })
   }
-  const importSwitch = shared && !fromCalendar ? <ImportSwitch side="events" disabled={busy} onSwitch={toRecipe} /> : null
+  const importSwitch = shared && !fromCalendar ? <ImportSwitch side="events" disabled={busy} onSwitch={switchToRecipe} /> : null
 
   // ---- Asking the AI service ----
 
@@ -359,6 +387,7 @@ export default function ImportEventsScreen() {
         setMessage(nothingFoundText(result.by, found.dropped))
         return
       }
+      edited.current = false
       setExisting(new Set())
       setDays(review.days)
       setItems(review.items)
@@ -446,16 +475,19 @@ export default function ImportEventsScreen() {
 
   const onToggle = useCallback((id: string) => setItems((prev) => toggleItem(prev, id)), [])
   const onTitle = useCallback(
-    (id: string, title: string) =>
+    (id: string, title: string) => {
+      edited.current = true
       setItems((prev) => {
         const it = prev.find((p) => p.id === id)
         return it ? updateItemValues(prev, id, { ...it.values, title }, existing) : prev
-      }),
+      })
+    },
     [existing]
   )
   const onFormSave = useCallback(
     (values: Record<string, unknown>) => {
       if (editingId === null) return
+      edited.current = true
       const id = editingId
       // The form reports "None" as no value; 0 keeps that choice from being replaced by the Settings reminder later.
       const saved = { ...(values as unknown as ReviewValues) }

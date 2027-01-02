@@ -22,8 +22,11 @@ interface SharedItemUse<K extends SharedKind> {
   arrived(content: SharedContents[K] | MovedContent): unknown
   /** The screen stands still: go on without a tap. */
   settled?(): unknown
-  /** Asked at any time: whether the screen shows what was shared, and nothing that would be lost with it. */
-  unchanged(content: SharedContents[K] | MovedContent): boolean
+  /**
+   * Asked at any time: whether the screen shows what was shared, and nothing that would be lost with it. Not asked for what
+   * the other import screen handed over: that can hold what the person wrote, and it is nowhere else.
+   */
+  unchanged(content: SharedContents[K]): boolean
   /** Asked at any time: whether the screen waits for an answer that it will act on. */
   running(): boolean
 }
@@ -42,7 +45,11 @@ export function useSharedItem<K extends SharedKind>(kinds: readonly K[], use: Sh
 
   useEffect(() => {
     const running = () => now.current.running()
-    const screen = { running, idle: () => shows.current !== null && !running() && now.current.unchanged(shows.current) }
+    const idle = () => {
+      const content = shows.current
+      return content !== null && content.kind !== 'moved' && !running() && now.current.unchanged(content as SharedContents[K])
+    }
+    const screen = { running, idle }
     open.push(screen)
     return () => void open.splice(open.indexOf(screen), 1)
   }, [])
