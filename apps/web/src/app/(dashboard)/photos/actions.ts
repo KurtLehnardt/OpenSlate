@@ -691,7 +691,7 @@ export async function importFromGoogleDrive(
 
       if (!insertError) imported++
     } catch (err) {
-      console.error(`Failed to import Drive file ${fileId}:`, err)
+      console.error('Failed to import Drive file %s:', JSON.stringify(fileId), err)
     }
   }
 
@@ -756,7 +756,11 @@ export async function importFromGooglePhotos(
       const downloadUrl = `${item.baseUrl}=d` // =d for original, =w2048-h2048 for sized
       const download = await downloadGoogleImage(downloadUrl, token)
       if (!download.ok) {
-        console.error(`Failed to download Google Photos item ${item.id}: ${download.status ?? download.reason}`)
+        console.error(
+          'Failed to download Google Photos item %s: %s',
+          JSON.stringify(item.id),
+          download.status ?? download.reason
+        )
         continue
       }
 
@@ -772,7 +776,7 @@ export async function importFromGooglePhotos(
           upsert: false,
         })
       if (uploadError) {
-        console.error(`Failed to upload Google Photos item ${item.id}:`, uploadError)
+        console.error('Failed to upload Google Photos item %s:', JSON.stringify(item.id), uploadError)
         continue
       }
 
@@ -789,7 +793,7 @@ export async function importFromGooglePhotos(
 
       if (!insertError) imported++
     } catch (err) {
-      console.error(`Failed to import Google Photos item ${item.id}:`, err)
+      console.error('Failed to import Google Photos item %s:', JSON.stringify(item.id), err)
     }
   }
 

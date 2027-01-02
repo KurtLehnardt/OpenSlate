@@ -66,6 +66,7 @@ vi.mock('@/lib/google-drive', () => ({ getActiveDriveToken: async () => driveTok
 
 import { NextRequest } from 'next/server'
 import { importFromGoogleDrive, importFromGooglePhotos } from '@/app/(dashboard)/photos/actions'
+import { POST as calendarWebhook } from '@/app/api/calendar-sync/google/webhook/route'
 import { GET as getThumbnail } from '@/app/api/import/google-docs/thumbnail/route'
 import { MAX_MEDIA_BYTES, downloadGoogleImage, readLimitedBody } from '@/lib/google-media-fetch'
 
@@ -239,6 +240,48 @@ describe('importFromGoogleDrive', () => {
     answer('image/png', () => new Response('x', { headers: { 'content-length': String(MAX_MEDIA_BYTES + 1) } }))
     expect(await importFromGoogleDrive('house-1', 'mem-1', ['f'])).toEqual({ imported: 0 })
     expect(uploads).toEqual([])
+  })
+})
+
+describe('log lines', () => {
+  const id = 'a\nb %s %o'
+  const quoted = JSON.stringify(id)
+
+  /** The one logged call: a fixed format string, then the id as quoted JSON. */
+  function expectLogged(format: string) {
+    expect(errorLog).toHaveBeenCalledTimes(1)
+    expect(errorLog.mock.calls[0].slice(0, 2)).toEqual([format, quoted])
+  }
+
+  it('Drive import', async () => {
+    fetchMock.mockRejectedValue(new Error('offline'))
+    await importFromGoogleDrive('house-1', 'mem-1', [id])
+    expectLogged('Failed to import Drive file %s:')
+  })
+
+  it('Google Photos download', async () => {
+    await importPhotos(photo({ id, baseUrl: 'https://example.com/a' }))
+    expectLogged('Failed to download Google Photos item %s: %s')
+  })
+
+  it('Google Photos upload', async () => {
+    fetchMock.mockResolvedValue(picture())
+    uploadError = { message: 'full' }
+    await importPhotos(photo({ id }))
+    expectLogged('Failed to upload Google Photos item %s:')
+  })
+
+  it('Google Photos import', async () => {
+    fetchMock.mockRejectedValue(new Error('offline'))
+    await importPhotos(photo({ id }))
+    expectLogged('Failed to import Google Photos item %s:')
+  })
+
+  it('calendar webhook', async () => {
+    const warn = vi.mocked(console.warn)
+    const headers = { 'x-goog-channel-id': 'a %s', 'x-goog-resource-id': 'r', 'x-goog-channel-token': 'no' }
+    await calendarWebhook(new NextRequest('https://app.example/', { method: 'POST', headers }))
+    expect(warn.mock.calls).toEqual([['Webhook token mismatch for channel %s', '"a %s"']])
   })
 })
 
