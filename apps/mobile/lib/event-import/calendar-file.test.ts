@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { EventRecord } from '../db/rows'
 import { expandEventRows, seriesEndBound } from '../recurrence'
+import { perfBudget } from '../testing/perf-budget'
 import {
   CALENDAR_CANCELS,
   CALENDAR_CUT_OFF,
@@ -304,8 +305,8 @@ describe('a calendar file with a problem', () => {
     const text = file(...hostile(), ...matches(3))
     const began = Date.now()
     const { items } = found(text)
-    // The limit is 2 seconds; the rest is for a slow machine.
-    expect(Date.now() - began).toBeLessThan(4000)
+    // The limit is 2 seconds, and one step can take longer.
+    expect(Date.now() - began).toBeLessThan(perfBudget(4000))
     expect(items.filter((i) => i.values.title.startsWith('Match'))).toHaveLength(3)
   })
 })
