@@ -1,12 +1,12 @@
 /**
  * Downloads one image from Google's image servers on behalf of a member.
  *
- * Every URL goes through isAllowedGoogleMediaUrl first. Redirects are not
+ * Every URL goes through googleMediaUrl first. Redirects are not
  * followed, one deadline covers the answer and its body, and the body is read
  * as a stream that stops at a size limit.
  */
 import 'server-only'
-import { isAllowedGoogleMediaUrl } from './url-validation'
+import { googleMediaUrl } from './url-validation'
 
 /** The Storage limit for one file in supabase/config.toml (`file_size_limit`). */
 export const MAX_MEDIA_BYTES = 50 * 1024 * 1024
@@ -88,9 +88,10 @@ export async function requestGoogleMedia(
   tokens: ReadonlyArray<string | null>,
   signal: AbortSignal
 ): Promise<Response | null> {
-  if (!isAllowedGoogleMediaUrl(url)) return null
+  const address = googleMediaUrl(url)
+  if (!address) return null
   const request = (token?: string) =>
-    fetch(url, {
+    fetch(address, {
       redirect: 'manual',
       signal,
       headers: token ? { Authorization: `Bearer ${token}` } : undefined,

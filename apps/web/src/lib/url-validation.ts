@@ -12,34 +12,42 @@ export function validateUrl(url: string): { valid: boolean; error?: string } {
 }
 
 /**
- * Google's image servers: the hosts of a Photos `baseUrl` and a Drive
- * `thumbnailLink`. Google answers with lh3 today; lh4 to lh6 serve the same
- * images and appear in older links. Exact names only, never a suffix.
+ * The address to request for an image on one of Google's image servers, or
+ * null for anything else: only https, the default port, no user name or
+ * password. Request the returned address, not the input, when a member's
+ * Google token goes with it: its host is always one of the constants below.
+ *
+ * These are the hosts of a Photos `baseUrl` and a Drive `thumbnailLink`.
+ * Google answers with lh3 today; lh4 to lh6 serve the same images and appear
+ * in older links. Exact names only, never a suffix.
  */
-const GOOGLE_MEDIA_HOSTS: ReadonlySet<string> = new Set([
-  'lh3.googleusercontent.com',
-  'lh4.googleusercontent.com',
-  'lh5.googleusercontent.com',
-  'lh6.googleusercontent.com',
-])
-
-/**
- * True only for an https URL on one of Google's image servers, on the default
- * port and without a user name or password. Check every URL with this before
- * requesting it with a member's Google token.
- */
-export function isAllowedGoogleMediaUrl(url: string): boolean {
+export function googleMediaUrl(url: string): string | null {
   let parsed: URL
   try {
     parsed = new URL(url)
   } catch {
-    return false
+    return null
   }
-  return (
-    parsed.protocol === 'https:' &&
-    parsed.port === '' &&
-    parsed.username === '' &&
-    parsed.password === '' &&
-    GOOGLE_MEDIA_HOSTS.has(parsed.hostname)
-  )
+  if (parsed.protocol !== 'https:' || parsed.port !== '' || parsed.username !== '' || parsed.password !== '') {
+    return null
+  }
+  // `pathname` always starts with the slash that is already in the constants.
+  const path = `${parsed.pathname.slice(1)}${parsed.search}`
+  switch (parsed.hostname) {
+    case 'lh3.googleusercontent.com':
+      return `https://lh3.googleusercontent.com/${path}`
+    case 'lh4.googleusercontent.com':
+      return `https://lh4.googleusercontent.com/${path}`
+    case 'lh5.googleusercontent.com':
+      return `https://lh5.googleusercontent.com/${path}`
+    case 'lh6.googleusercontent.com':
+      return `https://lh6.googleusercontent.com/${path}`
+    default:
+      return null
+  }
+}
+
+/** True for a URL that googleMediaUrl accepts. */
+export function isAllowedGoogleMediaUrl(url: string): boolean {
+  return googleMediaUrl(url) !== null
 }

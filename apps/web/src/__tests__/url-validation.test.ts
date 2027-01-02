@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { validateUrl, isAllowedGoogleMediaUrl } from '@/lib/url-validation'
+import { validateUrl, googleMediaUrl, isAllowedGoogleMediaUrl } from '@/lib/url-validation'
 
 describe('validateUrl', () => {
   it('accepts valid HTTPS URLs', () => {
@@ -73,6 +73,23 @@ describe('validateUrl', () => {
 
   it('rejects FTP protocol', () => {
     expect(validateUrl('ftp://files.example.com').valid).toBe(false)
+  })
+})
+
+describe('googleMediaUrl', () => {
+  it.each(['lh3', 'lh4', 'lh5', 'lh6'])('keeps the host %s, the path and the query, and drops the fragment', (name) => {
+    const url = `https://${name}.googleusercontent.com/drive-storage/a-b_c%2Fd=s220?x=1&y=2`
+    expect(googleMediaUrl(`${url}#part`)).toBe(url)
+  })
+
+  it('keeps the host when the path starts with two slashes', () => {
+    expect(new URL(googleMediaUrl('https://lh3.googleusercontent.com//example.com/a')!).hostname).toBe(
+      'lh3.googleusercontent.com'
+    )
+  })
+
+  it('is null for another host', () => {
+    expect(googleMediaUrl('https://example.com/a')).toBeNull()
   })
 })
 
