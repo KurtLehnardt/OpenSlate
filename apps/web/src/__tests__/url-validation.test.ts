@@ -88,6 +88,30 @@ describe('googleMediaUrl', () => {
     )
   })
 
+  it.each([
+    'ppa/AF1QipN-a_b0=d',
+    'ppa/AF1QipN-a_b0=w2048-h2048',
+    'ppa/AF1QipN-a_b0=w400-h400-c',
+    'lr/AAJ1LKd-x_Y=w1920-h1080-no?authuser=0',
+    'pw/AP1GczM-x_Y~z=s220-c-k-no,rw',
+    'drive-storage/AJQWtBN-x_Y=s220',
+    'drive-viewer/AKGpihY-x_Y=w200-h190-p-k-nu-iv1?auditContext=thumbnail&authuser=0',
+    'd/1aB-c_D=w1000',
+    'u/0/d/1aB-c_D=w200-iv2',
+    'a/ACg8oc-x_Y=s96-c',
+    '-AbC/XyZ/AAA/b%2Bc+d/s220/photo.jpg',
+  ])('keeps the Google address shape %s', (path) => {
+    const url = `https://lh3.googleusercontent.com/${path}`
+    expect(googleMediaUrl(url)).toBe(url)
+  })
+
+  it.each(['a;b', 'a:b', 'a@b', "a'b", 'a!b', 'a$b', 'a*b', 'a(b)', 'a|b', 'a[b]', 'a?b=https://example.com'])(
+    'is null for a path with other characters: %s',
+    (path) => {
+      expect(googleMediaUrl(`https://lh3.googleusercontent.com/${path}`)).toBeNull()
+    }
+  )
+
   it('is null for another host', () => {
     expect(googleMediaUrl('https://example.com/a')).toBeNull()
   })

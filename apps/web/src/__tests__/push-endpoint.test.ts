@@ -1,3 +1,4 @@
+import { parse as parseUrl } from 'node:url'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const upsert = vi.fn<(row: Record<string, unknown>) => Promise<{ error: null }>>(async () => ({ error: null }))
@@ -39,11 +40,39 @@ const OTHERS = [
   'https://examplenotify.windows.com/abc',
   'https://example.com/abc',
   'https://127.0.0.1/abc',
+  'https://127.0.0.1%2epush.apple.com/x',
+  'https://internal.example;.push.apple.com/x',
+  'https://example.com\\.push.apple.com/x',
+  'https://example.com#.push.apple.com/x',
+  'https://example.com?.notify.windows.com/x',
+  'https://user@web.push.apple.com/x',
+  'https://web.push.apple.com:443/x',
+  'https://web.push.apple.com',
+  'https://.push.apple.com/x',
+  ' https://web.push.apple.com/x',
+  'https://web.push.apple.com/x\n',
+  'https://example.com/\nhttps://web.push.apple.com/x',
+  'https:\\\\web.push.apple.com/x',
   'not a link',
 ]
 
 describe('isPushServiceEndpoint', () => {
   it.each(SERVICES)('accepts %s', (url) => expect(isPushServiceEndpoint(url)).toBe(true))
+
+  it.each([
+    ...SERVICES,
+    'https://fcm.googleapis.com/fcm/send/a:b_c-d@e;f%2e\\g?h#i',
+    'https://WEB.push.apple.com/Q@example.com/',
+    'https://a-b.c1.notify.windows.com/w/?token=a%2fb%3d&x=https://example.com/',
+  ])('both URL parsers see the same host in %s', (url) => {
+    expect(isPushServiceEndpoint(url)).toBe(true)
+    const older = parseUrl(url)
+    const newer = new URL(url)
+    expect(older.hostname).toBe(newer.hostname)
+    expect(older.protocol).toBe(newer.protocol)
+    expect([older.port, older.auth, newer.port, newer.username]).toEqual([null, null, '', ''])
+  })
+
   it.each(OTHERS)('refuses %s', (url) => expect(isPushServiceEndpoint(url)).toBe(false))
 })
 

@@ -33,6 +33,8 @@ export function googleMediaUrl(url: string): string | null {
   }
   // `pathname` always starts with the slash that is already in the constants.
   const path = `${parsed.pathname.slice(1)}${parsed.search}`
+  // The characters of Google's image addresses: an id, size options after "=", a query.
+  if (!/^[A-Za-z0-9_.~%+,/=?&-]*$/.test(path)) return null
   switch (parsed.hostname) {
     case 'lh3.googleusercontent.com':
       return `https://lh3.googleusercontent.com/${path}`
