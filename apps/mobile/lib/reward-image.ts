@@ -4,8 +4,11 @@
  * rewards.image_url keeps its column and holds one of:
  *   'icon:<key>'   a default icon from REWARD_ICONS
  *   'file:<name>'  a picture copied into <documents>/reward-images/<name>
- *   'https://...'  an address saved by an older version (read, never written)
  *   null           none: shown as the default star
+ *
+ * Anything else is no picture either. That includes a web address, which an
+ * older version could save and a backup or another device can still bring: the
+ * app never loads a picture from the network. The row keeps the value.
  *
  * Only the file NAME is stored. The documents folder path changes between
  * installs and updates, so it is resolved at render time (reward-image-files).
@@ -79,7 +82,6 @@ export type ParsedRewardImage =
   | { kind: 'none' }
   | { kind: 'icon'; key: string; icon: RewardIcon }
   | { kind: 'file'; name: string }
-  | { kind: 'url'; url: string }
 
 const NONE: ParsedRewardImage = { kind: 'none' }
 const SAFE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$/
@@ -120,7 +122,6 @@ export function parseRewardImage(value: string | null | undefined): ParsedReward
     const name = v.slice(FILE_PREFIX.length)
     return isSafeRewardImageName(name) ? { kind: 'file', name } : NONE
   }
-  if (/^https?:\/\/\S+$/i.test(v)) return { kind: 'url', url: v }
   return NONE
 }
 
@@ -165,7 +166,7 @@ export function isWithinImageSizeCap(bytes: number): boolean {
   return Number.isFinite(bytes) && bytes <= MAX_STORED_IMAGE_BYTES
 }
 
-/** The file name a stored value points at, or null (for icons, urls, none). */
+/** The file name a stored value points at, or null (for icons, none). */
 export function rewardImageFileNameOf(value: string | null | undefined): string | null {
   const p = parseRewardImage(value)
   return p.kind === 'file' ? p.name : null
