@@ -14,8 +14,8 @@ vi.mock('react-native', async () => {
   const base = (await import('../testing/rn-dom-mock')).reactNativeMock
   const { createElement: el } = await import('react')
   type Section = { dateKey: string; data: unknown[] }
-  const SectionList = (p: { sections: Section[]; renderItem: (i: { item: unknown }) => ReactNode }) =>
-    el('div', null, p.sections.map((s) => el('section', { key: s.dateKey, 'data-day': s.dateKey }, s.data.map((item, i) => el('div', { key: i }, p.renderItem({ item }))))))
+  const SectionList = (p: { sections: Section[]; renderItem: (i: { item: unknown }) => ReactNode; renderSectionHeader: (s: { section: Section }) => ReactNode }) =>
+    el('div', null, p.sections.map((s) => el('section', { key: s.dateKey, 'data-day': s.dateKey }, p.renderSectionHeader({ section: s }), s.data.map((item, i) => el('div', { key: i }, p.renderItem({ item }))))))
   return {
     ...base,
     SectionList,
@@ -42,14 +42,14 @@ vi.mock('../../hooks/useLayoutWidth', () => ({ useLayoutWidth: () => [750, () =>
 vi.mock('../../hooks/useReduceMotion', () => ({ useReduceMotion: () => true }))
 vi.mock('../../hooks/useTimeFormat', () => {
   const formatTime = () => 'time'
-  return { useTimeFormat: () => ({ preference: '24h', formatTime, formatTimeRange: formatTime, formatHour: (n: number) => `${n}h` }) }
+  return { useTimeFormat: () => ({ preference: '24h', formatTime, formatTimeRange: formatTime, formatHHmm: (v: string) => v, formatHour:(n: number) => `${n}h` }) }
 })
 
 const { default: MonthView } = await import('./MonthView')
 const { default: ScheduleView } = await import('./ScheduleView')
 const { default: WeekView } = await import('./WeekView')
 const { default: DayView } = await import('./DayView')
-const { refreshDeviceTimeZone } = await import('../../lib/wallclock')
+const { parseWallClock, refreshDeviceTimeZone, toWallClock } = await import('../../lib/wallclock')
 
 const processZone = process.env.TZ
 function deviceIn(zone: string): void {
@@ -83,7 +83,12 @@ const EVENTS: [Event, number[]][] = [
   [event('Late film', '2027-03-23T22:30:00', '2027-03-23T23:45:00'), [23]],
   [event('Early run', '2027-03-24T00:30:00', '2027-03-24T01:00:00'), [24]],
   [event('Party', '2027-03-19T22:30:00', '2027-03-20T00:30:00'), [19, 20]],
-  [event('Brunch', '2027-03-14T11:00:00', '2027-03-14T12:00:00'), [14]],
+  // An end at midnight does not touch the day that begins then (#622).
+  [event('Concert', '2027-03-25T22:00:00', '2027-03-26T00:00:00'), [25]],
+  [event('Night before', '2027-03-13T23:00:00', '2027-03-14T00:00:00'), [13]],
+  [event('Camp', '2027-03-05T17:00:00', '2027-03-08T00:00:00'), [5, 6, 7]],
+  [event('Fasting', '2027-03-27T00:00:00', '2027-03-28T00:00:00'), [27]],
+  [event('Brunch','2027-03-14T11:00:00', '2027-03-14T12:00:00'), [14]],
   [event('Market', '2027-03-28T08:00:00', '2027-03-28T09:00:00'), [28]],
 ]
 
@@ -109,6 +114,8 @@ function seenOn(e: Event, household: string): Record<string, number[]> {
   return {
     month: once(monthView([e], household), (host) => DAYS.filter((d) => cell(host, d).getAttribute('aria-label')!.endsWith(', 1 event'))),
     pane: DAYS.filter((d) => once(createElement(ScheduleView, { ...views, events: [e], selectedDate: new Date(2027, 2, d), singleDay: true }), (host) => named(host).length > 0)),
+    // From the 1st to the 31st.
+    schedule: once(createElement(ScheduleView, { ...views, events: [e], selectedDate: new Date(2027, 2, 2, 12) }), (host) => named(host).map((el) => Number(el.closest('[data-day^="2027-03-"]')!.getAttribute('data-day')!.slice(8)))),
     day: DAYS.filter((d) => once(createElement(DayView, { ...views, events: [e], selectedDate: new Date(2027, 2, d), onDayChange: noop }), (host) => named(host).length > 0)),
     week: [0, 7, 14, 21, 28].flatMap((w) =>
       once(
@@ -141,27 +148,85 @@ const PAIRS: [name: string, device: string, household: string][] = [
 describe.each(PAIRS)('the household is %s', (_name, device, household) => {
   it.each(EVENTS.map(([e, days]) => [e.title, e, days] as const))('%s is on its days in every view', (_title, e, days) => {
     deviceIn(device)
-    expect(seenOn(e, household)).toEqual({ month: days, pane: days, day: days, week: days })
+    expect(seenOn(e, household)).toEqual({ month: days, pane: days, schedule: days, day: days, week: days })
   })
 
   it('only what goes on over days is a bar in the month', () => {
     deviceIn(device)
     const m = mount(monthView(EVENTS.map(([e]) => e), household))
     const bars = Array.from(m.host.querySelectorAll('[aria-label*="multi-day event"]')).map((b) => b.getAttribute('aria-label')!.split(',')[0])
-    expect(new Set(bars)).toEqual(new Set(['Ski trip', 'Party']))
+    expect(new Set(bars)).toEqual(new Set(['Ski trip', 'Party', 'Camp']))
   })
 })
 
 const todayIs = (host: HTMLElement) => DAYS.filter((d) => cell(host, d).getAttribute('data-style')!.includes(`"backgroundColor":"${THEMES.light.palette.primaryLight}"`))
 
-it('the month marks the household’s today, and its midnight moves it', () => {
-  deviceIn('America/Denver')
-  // 23:59 on the 10th in New York, 21:59 in Denver.
-  vi.setSystemTime(new Date('2027-03-11T04:59:00Z'))
-  const m = mount(monthView([], 'America/New_York'))
-  expect(todayIs(m.host)).toEqual([10])
-  m.act(() => void vi.advanceTimersByTime(2 * 60_000))
-  expect(todayIs(m.host)).toEqual([11])
+/** The time that the line in a day or week grid points at, or null without one. */
+function lineAt(host: HTMLElement): string | null {
+  const dot = Array.from(host.querySelectorAll<HTMLElement>('[data-style]')).find((e) => JSON.parse(e.getAttribute('data-style')!).backgroundColor === THEMES.light.palette.currentTime)
+  if (!dot) return null
+  // An hour is 60 points high.
+  const top = Math.round(JSON.parse(dot.parentElement!.getAttribute('data-style')!).top)
+  return `${Math.floor(top / 60)}:${String(top % 60).padStart(2, '0')}`
+}
+
+/** Every view of March 2027 at once, and what each says is today. */
+function openViews(household: string) {
+  const grid = { events: [], onSelectEvent: noop, onCreateAtTime: noop, householdTimezone: household }
+  const month = mount(monthView([], household))
+  const days = DAYS.map((d) => mount(createElement(DayView, { ...grid, selectedDate: new Date(2027, 2, d), onDayChange: noop })))
+  const panes = DAYS.map((d) => mount(createElement(ScheduleView, { ...grid, selectedDate: new Date(2027, 2, d), singleDay: true })))
+  const weeks = [0, 7, 14, 21, 28].map((w) =>
+    mount(createElement(WeekView, { ...grid, currentWeekStart: new Date(2027, 1, 28 + w), selectedDate: new Date(2026, 0, 1), onSelectSlot: noop, onSelectDay: noop, onOpenDay: noop, onWeekChange: noop })))
+  const schedule = mount(createElement(ScheduleView, { ...grid, selectedDate: new Date(2027, 2, 2) }))
+  const marked = (el: Element, style: string) => el.getAttribute('data-style')?.includes(style) ?? false
+  const headed = (host: HTMLElement) => Array.from(host.querySelectorAll('[data-day]')).filter((s) => s.textContent!.includes('Today')).map((s) => Number(s.getAttribute('data-day')!.slice(8)))
+  return {
+    pass: (ms: number) => month.act(() => void vi.advanceTimersByTime(ms)),
+    today: () => ({
+      month: todayIs(month.host),
+      pane: panes.flatMap((m) => headed(m.host)),
+      schedule: headed(schedule.host),
+      day: DAYS.filter((_, i) => lineAt(days[i].host) !== null),
+      week: weeks.flatMap((m, w) => [0, 1, 2, 3, 4, 5, 6].filter((i) => marked(m.host.querySelector(`[data-testid="day-heading-${i}"]`)!, `"backgroundColor":"${THEMES.light.palette.primaryLight}"`)).map((i) => w * 7 + i)),
+    }),
+    line: () => [...days, ...weeks].map((m) => lineAt(m.host)).filter((t) => t !== null),
+  }
+}
+const allSay = (day: number) => ({ month: [day], pane: [day], schedule: [day], day: [day], week: [day] })
+
+describe.each(PAIRS)('today, the household %s', (_name, device, household) => {
+  it('is the household’s in every view, and its midnight moves it', () => {
+    deviceIn(device)
+    const midnight = parseWallClock('2027-03-11T00:00:00', household).getTime()
+    vi.setSystemTime(midnight - 60_000)
+    const views = openViews(household)
+    expect(views.today()).toEqual(allSay(10))
+    expect(views.line()).toEqual(['23:59', '23:59'])
+    views.pass(2 * 60_000)
+    expect(views.today()).toEqual(allSay(11))
+    expect(views.line()).toEqual(['0:01', '0:01'])
+    // The device's own midnight changes nothing.
+    const own = new Date(vi.getMockedSystemTime()!)
+    views.pass(new Date(own.getFullYear(), own.getMonth(), own.getDate() + 1).getTime() - own.getTime() + 60_000)
+    expect(views.today()).toEqual(allSay(Number(toWallClock(new Date(Date.now()), household).slice(8, 10))))
+  })
+})
+
+it.each([
+  // 1:59 is followed by 3:00, and 1:59 by 1:00. In Havana 23:59 is followed by 1:00.
+  ['America/New_York', '2027-03-14T06:59:00Z', ['1:59', 14], ['3:00', 14]],
+  ['America/Havana', '2027-03-14T04:59:00Z', ['23:59', 13], ['1:00', 14]],
+  ['Europe/Berlin', '2027-03-28T00:59:00Z', ['1:59', 28], ['3:00', 28]],
+])('the clocks change in %s: the line and today follow, on a device in Kolkata', (household, at, before, after) => {
+  deviceIn('Asia/Kolkata')
+  vi.setSystemTime(new Date(at))
+  const views = openViews(household)
+  const seen = () => [views.line()[0], views.today()]
+  expect(seen()).toEqual([before[0], allSay(before[1] as number)])
+  // The midnight timer has a margin of half a second.
+  views.pass(61_000)
+  expect(seen()).toEqual([after[0], allSay(after[1] as number)])
 })
 
 it.each(['America/Denver', 'Asia/Tokyo'])('the device goes to %s while the month is open', (zone) => {

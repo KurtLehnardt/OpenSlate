@@ -4,9 +4,12 @@
  * out. "Running", "next" and "over" compare instants, so they are right across a clock change; days are compared as
  * the wall-clock strings they are stored in, so a long list costs next to nothing.
  */
+import { addDaysTo, coversDay, dayNumber, eventDays, type DatedEvent, type EventDays } from '../event-days'
 import { endOf, type EventTimes } from '../past-events'
 import { householdDayWindow, usableZone } from '../taskDay'
 import { isWallClock, parseWallClock, toWallClock } from '../wallclock'
+
+export { addDaysTo }
 
 export interface AgendaEvent extends EventTimes {
   id: string
@@ -56,15 +59,8 @@ export interface Agenda<E> {
 /** Days after today that the agenda goes on for. */
 export const NEXT_DAYS = 7
 
-const DAY_MS = 86_400_000
 const dayOf = (wall: string) => wall.slice(0, 10)
 const midnight = (key: string) => `${key}T00:00:00`
-const utcDay = (key: string) => Date.parse(`${key}T00:00:00Z`)
-
-/** The day `n` days after `key`, by the calendar: a day of 23 or 25 hours counts as one. */
-export function addDaysTo(key: string, n: number): string {
-  return new Date(utcDay(key) + n * DAY_MS).toISOString().slice(0, 10)
-}
 
 /** What the screen reads: today and the next seven days, as wall-clock strings, the end exclusive. */
 export function agendaRange(today: string): { start: string; end: string } {
@@ -84,16 +80,10 @@ const byStart = (a: Entry<AgendaEvent>, b: Entry<AgendaEvent>) =>
   compare(a.start, b.start) || compare(a.end, b.end) || compare(a.event.title, b.event.title) || compare(a.event.id, b.event.id)
 const byEnd = (a: Entry<AgendaEvent>, b: Entry<AgendaEvent>) => compare(a.end, b.end) || byStart(a, b)
 
-/** The last day an event is on: one that ends at midnight ends the day before. */
-function lastDay({ event, start, end }: Entry<AgendaEvent>): string {
-  const day = dayOf(end)
-  return !event.all_day && end === midnight(day) && day > dayOf(start) ? addDaysTo(day, -1) : day
-}
-
-/** Whether an event leaves nothing of the day `key` free: an all-day one, or one from midnight to 23:59 or later. */
-function coversDay({ event, start, end }: Entry<AgendaEvent>, key: string): boolean {
-  return !!event.all_day || (start <= midnight(key) && end >= `${key}T23:59:00`)
-}
+/** What the rules of every view (lib/event-days.ts) read. */
+const dated = ({ event, start, end }: Entry<AgendaEvent>): DatedEvent => ({ start_time: start, end_time: end, all_day: event.all_day })
+/** The days of an event whose start has been read. */
+const daysOf = (entry: Entry<AgendaEvent>): EventDays => eventDays(dated(entry))!
 
 /**
  * The agenda at `now` (epoch ms) in the household's zone. `events` is what the calendar shows (useCalendarEvents).
@@ -126,9 +116,9 @@ export function buildAgenda<E extends AgendaEvent>(events: readonly E[], now: nu
       const day = nextDays.get(startDay)
       if (day) day.push(entry)
       else nextDays.set(startDay, [entry])
-    } else if (lastDay(entry) < today) {
+    } else if (daysOf(entry).last < today) {
       continue
-    } else if (coversDay(entry, today)) {
+    } else if (coversDay(dated(entry), today)) {
       allDay.push(entry)
     } else {
       // Only an edge that falls today is turned into an instant.
@@ -149,11 +139,10 @@ export function buildAgenda<E extends AgendaEvent>(events: readonly E[], now: nu
   const current = next ? undefined : running.shift()
   return {
     today,
-    allDay: allDay.sort(byStart).map((e) => ({
-      event: e.event,
-      day: (utcDay(today) - utcDay(dayOf(e.start))) / DAY_MS + 1,
-      days: (utcDay(lastDay(e)) - utcDay(dayOf(e.start))) / DAY_MS + 1,
-    })),
+    allDay: allDay.sort(byStart).map((e) => {
+      const days = daysOf(e)
+      return { event: e.event, day: dayNumber(days, today), days: dayNumber(days, days.last) }
+    }),
     running: running.map(event),
     card: next
       ? { kind: 'next', event: next.event, start: at(next.start) }
@@ -162,7 +151,7 @@ export function buildAgenda<E extends AgendaEvent>(events: readonly E[], now: nu
         : { kind: earlier > 0 ? 'over' : 'empty' },
     later: upcoming.map(event),
     days: [...nextDays.keys()].sort().map((key) => {
-      const entries = nextDays.get(key)!.sort(byStart).map((e) => ({ event: e.event, allDay: coversDay(e, key) }))
+      const entries = nextDays.get(key)!.sort(byStart).map((e) => ({ event: e.event, allDay: coversDay(dated(e), key) }))
       return { key, events: [...entries.filter((e) => e.allDay), ...entries.filter((e) => !e.allDay)] }
     }),
     earlier,

@@ -1,4 +1,5 @@
 import React, { useMemo, useCallback } from 'react'
+import { formatDateForInput } from '@skylite/shared'
 import {
   View,
   TouchableOpacity,
@@ -14,6 +15,8 @@ import { useTextSize } from '../ui/Text'
 import { useBreakpoint } from '../../hooks/useBreakpoint'
 import { calendarFontSize, eventsOnDay } from '../../lib/calendar-layout'
 import { calTimed } from '../../lib/calendar-trace'
+import { addDaysTo } from '../../lib/event-days'
+import { dayRows, rowTimes, scheduleRows, type ScheduleRow } from '../../lib/schedule-rows'
 import { resolveEventColor } from '../../lib/event-colors'
 import { isWeekend } from '../../lib/calendar-display'
 import { usePastEvents } from '../../hooks/usePastEvents'
@@ -48,7 +51,7 @@ interface ScheduleViewProps {
   /** Draw events that have ended fainter. */
   dimPast?: boolean
   shadeWeekends?: boolean
-  /** Household timezone: `singleDay` matches the month grid's days with it, and `dimPast` reads "now" in it. */
+  /** Household timezone: the days of the events, "Today" and what is past are read in it, as in the month grid. */
   householdTimezone?: string
   /** Pull to refresh: the list is read again (device calendar events are read live). */
   onRefresh?: () => void
@@ -58,22 +61,6 @@ interface ScheduleViewProps {
 /** The event's colour; a repeating meal's swatch key is resolved in the current theme's `palette`. */
 function getEventColor(event: CalendarEvent, fallback: string, palette: Palette): string {
   return resolveEventColor(event, fallback, palette)
-}
-
-/**
- * Local YYYY-MM-DD key for a Date.
- *
- * Section keys, `isToday` and the grouping key must all be derived the same
- * way. `start_time.slice(0, 10)` reads the *UTC* date out of the stored ISO
- * string, so at UTC-8 an event at 2026-01-15T03:30:00Z (local Jan 14, 7:30 PM)
- * grouped under "2026-01-15" while its section key was "2026-01-14" — every
- * evening event landed in tomorrow's section.
- */
-function toLocalDateKey(date: Date): string {
-  const y = date.getFullYear()
-  const m = (date.getMonth() + 1).toString().padStart(2, '0')
-  const d = date.getDate().toString().padStart(2, '0')
-  return `${y}-${m}-${d}`
 }
 
 function formatSectionDate(dateStr: string): string {
@@ -86,23 +73,15 @@ function formatSectionDate(dateStr: string): string {
   return `${days[date.getDay()]}, ${months[date.getMonth()]} ${date.getDate()}`
 }
 
-function isSameDay(a: Date, b: Date): boolean {
-  return (
-    a.getFullYear() === b.getFullYear() &&
-    a.getMonth() === b.getMonth() &&
-    a.getDate() === b.getDate()
-  )
-}
+/** The days listed: the one before the selected day, the selected day and the 30 after it. */
+const LIST_DAYS = 32
 
-function isToday(dateStr: string): boolean {
-  const date = new Date(dateStr + 'T00:00:00')
-  return isSameDay(date, new Date())
-}
+type Row = ScheduleRow<CalendarEvent>
 
 interface Section {
   title: string
   dateKey: string
-  data: CalendarEvent[]
+  data: Row[]
 }
 
 export default function ScheduleView({
@@ -119,75 +98,37 @@ export default function ScheduleView({
   shadeWeekends = false,
 }: ScheduleViewProps) {
   const { accent, colors } = useAppTheme()
-  const { formatTimeRange, preference: timeFormat } = useTimeFormat()
+  const { formatHHmm, formatTimeRange, preference: timeFormat } = useTimeFormat()
   const { roomy } = useTextSize()
   const styles = useMemo(() => roomy(makeStyles(colors), ['sectionHeader', 'eventItem', 'emptyItem']), [colors, roomy])
   const { breakpoint: bp } = useBreakpoint()
   const badgeFont = calendarFontSize(10, bp)
   const isPast = usePastEvents(events, householdTimezone, dimPast)
+  // The day headed "Today" is the household's, as in the month.
+  const todayKey = useTodayKey(householdTimezone)
   // The list draws its rows again when this changes.
-  // The "Today" heading is the device's day (isToday above), so the device's midnight moves it.
-  const todayKey = useTodayKey()
   const drawnWith = useMemo(() => [timeFormat, isPast, shadeWeekends, todayKey], [timeFormat, isPast, shadeWeekends, todayKey])
 
+  // Both ways list an event on the days the month grid draws it on (lib/event-days.ts).
   const sections: Section[] = useMemo(() => {
+    const selected = formatDateForInput(selectedDate)
+    const section = (dateKey: string, data: Row[]): Section => ({ title: formatSectionDate(dateKey), dateKey, data })
     if (singleDay) {
-      // The same day test as the month grid (lib/event-days.ts), so the pane lists
-      // exactly what the selected cell shows, multi-day spans included.
-      const key = toLocalDateKey(selectedDate)
       // Timed for the calendar trace: the days of every event of the range are worked out.
       const dayEvents = calTimed('day.layout', () => eventsOnDay(events, selectedDate, householdTimezone), (shown) => ({
         events: events.length,
         shown: shown.length,
       }))
-      return [
-        {
-          title: formatSectionDate(key),
-          dateKey: key,
-          data: dayEvents.length > 0 ? dayEvents : [{ id: `empty-${key}`, title: '', start_time: key, _empty: true } as CalendarEvent & { _empty: boolean }],
-        },
-      ]
+      return [section(selected, dayRows(selected, dayEvents))]
     }
-
-    // Group events by date
-    const grouped: Record<string, CalendarEvent[]> = {}
-
-    for (const event of events) {
-      const start = new Date(event.start_time)
-      if (Number.isNaN(start.getTime())) continue
-      // All-day events are stored at local midnight; timed events need the
-      // local calendar day, not the UTC one.
-      const date = toLocalDateKey(start)
-      if (!grouped[date]) grouped[date] = []
-      grouped[date].push(event)
-    }
-
-    // Build sections with dates over a range, showing empty days too
-    const startDate = new Date(selectedDate)
-    startDate.setDate(startDate.getDate() - 1)
-    const endDate = new Date(selectedDate)
-    endDate.setDate(endDate.getDate() + 30)
-
-    const result: Section[] = []
-    const cursor = new Date(startDate)
-
-    while (cursor <= endDate) {
-      const key = toLocalDateKey(cursor)
-      const dayEvents = grouped[key] || []
-      result.push({
-        title: formatSectionDate(key),
-        dateKey: key,
-        data: dayEvents.length > 0 ? dayEvents : [{ id: `empty-${key}`, title: '', start_time: key, _empty: true } as CalendarEvent & { _empty: boolean }],
-      })
-      cursor.setDate(cursor.getDate() + 1)
-    }
-
-    return result
+    // Days without events are listed too.
+    const days = Array.from({ length: LIST_DAYS }, (_, i) => addDaysTo(selected, i - 1))
+    return scheduleRows(events, days, householdTimezone).map((rows, i) => section(days[i], rows))
   }, [events, selectedDate, singleDay, householdTimezone])
 
   const renderSectionHeader = useCallback(
     ({ section }: { section: Section }) => {
-      const today = isToday(section.dateKey)
+      const today = section.dateKey === todayKey
       const weekend = shadeWeekends && isWeekend(new Date(section.dateKey + 'T00:00:00').getDay())
       return (
         <View
@@ -204,20 +145,12 @@ export default function ScheduleView({
         </View>
       )
     },
-    [accent, colors.primaryLight, badgeFont, styles, shadeWeekends]
-  )
-
-  const eventTimes = useCallback(
-    (event: CalendarEvent): string => {
-      if (event.all_day) return 'All day'
-      return formatTimeRange(new Date(event.start_time), event.end_time ? new Date(event.end_time) : null)
-    },
-    [formatTimeRange]
+    [accent, colors.primaryLight, badgeFont, styles, shadeWeekends, todayKey]
   )
 
   const renderItem = useCallback(
-    ({ item }: { item: CalendarEvent & { _empty?: boolean } }) => {
-      if (item._empty) {
+    ({ item: { event, day } }: { item: Row }) => {
+      if (!event) {
         return (
           <View style={styles.emptyItem}>
             <Text style={styles.emptyText}>No events</Text>
@@ -225,7 +158,7 @@ export default function ScheduleView({
         )
       }
 
-      const event = item
+      const times = rowTimes(event, day, { formatHHmm, formatTimeRange }, householdTimezone)
       const past = isPast(event)
       const color = getEventColor(event, accent, colors)
       // A past event has no alpha on its words: they take the secondary colour, which reads at 4.5:1.
@@ -233,12 +166,12 @@ export default function ScheduleView({
         <TouchableOpacity
           style={styles.eventItem}
           onPress={() => onSelectEvent(event)}
-          accessibilityLabel={`${event.title}, ${eventTimes(event)}${event.location ? `, at ${event.location}` : ''}${event.members?.name ? `, ${event.members.name}` : ''}${event.sourceName ? `, ${event.sourceName}` : ''}`}
+          accessibilityLabel={`${event.title}, ${times}${event.location ? `, at ${event.location}` : ''}${event.members?.name ? `, ${event.members.name}` : ''}${event.sourceName ? `, ${event.sourceName}` : ''}`}
           accessibilityRole="button"
         >
           <View style={[styles.colorDot, past ? [styles.pastDot, { borderColor: color }] : { backgroundColor: color }]} />
           <View style={styles.eventContent}>
-            <Text style={styles.eventTime}>{eventTimes(event)}</Text>
+            <Text style={styles.eventTime}>{times}</Text>
             <Text style={[styles.eventTitle, past && styles.pastTitle]} numberOfLines={1}>{event.title}</Text>
             {event.location && (
               <Text style={[styles.eventLocation, past && styles.pastLocation]} numberOfLines={1}>{event.location}</Text>
@@ -252,7 +185,7 @@ export default function ScheduleView({
         </TouchableOpacity>
       )
     },
-    [onSelectEvent, accent, colors, styles, eventTimes, isPast]
+    [onSelectEvent, accent, colors, styles, formatHHmm, formatTimeRange, householdTimezone, isPast]
   )
 
   const renderFooter = useCallback(() => {
@@ -270,7 +203,7 @@ export default function ScheduleView({
       renderSectionHeader={renderSectionHeader}
       renderItem={renderItem}
       extraData={drawnWith}
-      keyExtractor={(item) => item.id}
+      keyExtractor={(row) => row.key}
       stickySectionHeadersEnabled
       onRefresh={onRefresh}
       refreshing={onRefresh ? refreshing : undefined}

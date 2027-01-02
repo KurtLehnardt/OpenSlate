@@ -1,4 +1,6 @@
 /** Wording for the read-only detail of a subscribed event. Pure. */
+import { eventDays } from '../event-days'
+
 export const EXTERNAL_DETAIL_NOTE = 'From a calendar you subscribe to. It cannot be edited here.'
 
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
@@ -13,16 +15,15 @@ export function formatLongDate(wall: string): string {
 
 /**
  * The date and time lines. `formatHHmm` shows a 'HH:mm' per the 12/24-hour
- * setting. A multi-day event names both days; an all-day one says so.
+ * setting. A multi-day event names both days (lib/event-days.ts); an all-day one says so.
  */
 export function describeExternalWhen(
   e: { start_time: string; end_time?: string | null; all_day?: boolean },
   formatHHmm: (hhmm: string) => string
 ): { date: string; time: string } {
-  const startDate = e.start_time.slice(0, 10)
-  const endDate = (e.end_time ?? e.start_time).slice(0, 10)
-  const multiDay = endDate > startDate
-  const date = multiDay ? `${formatLongDate(e.start_time)} to ${formatLongDate(endDate)}` : formatLongDate(e.start_time)
+  const days = eventDays(e)
+  const multiDay = days !== null && days.last > days.first
+  const date = multiDay ? `${formatLongDate(e.start_time)} to ${formatLongDate(days.last)}` : formatLongDate(e.start_time)
   if (e.all_day) return { date, time: 'All day' }
   const from = formatHHmm(e.start_time.slice(11, 16))
   if (!e.end_time || e.end_time === e.start_time) return { date, time: from }

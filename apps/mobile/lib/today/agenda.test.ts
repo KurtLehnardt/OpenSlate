@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
+import { eventDays, isOnDay } from '../event-days'
 import { perfBudget, timeBest } from '../testing/perf-budget'
 import { parseWallClock } from '../wallclock'
 import { agendaRange, buildAgenda, fitRows, type AgendaEvent } from './agenda'
@@ -111,6 +112,22 @@ describe('buildAgenda', () => {
     expect(read([party], '2027-05-14T01:00')).toMatchObject({ card: 'over', earlier: 1 })
     // One that ends at midnight has nothing to do with the new day.
     expect(read([timed('Film', '2027-05-13T21:00', '2027-05-14T00:00')], '2027-05-14T00:00')).toMatchObject({ card: 'empty', earlier: 0 })
+  })
+
+  it('has an event on the days that every calendar view has it (lib/event-days.ts)', () => {
+    const DAYS = Array.from({ length: 9 }, (_, i) => `2027-05-${String(10 + i).padStart(2, '0')}`)
+    for (const from of ['00:00', '09:00', '23:00']) {
+      for (const until of DAYS.slice(1, 6).flatMap((day) => [`${day}T00:00`, `${day}T00:01`, `${day}T23:59`])) {
+        const event = timed('Camp', `2027-05-11T${from}`, until)
+        const days = eventDays(event)
+        if (event.end_time! <= event.start_time) continue
+        const listed = DAYS.filter((day) => {
+          const a = buildAgenda([event], at(`${day}T12:00`), NEW_YORK)
+          return a.allDay.length + a.running.length + a.later.length + a.earlier + ('event' in a.card ? 1 : 0) > 0
+        })
+        expect(listed, `${event.start_time} to ${event.end_time}`).toEqual(DAYS.filter((day) => isOnDay(days!, day)))
+      }
+    }
   })
 
   it('several days with times: a row where it starts and ends, a chip on the days between', () => {

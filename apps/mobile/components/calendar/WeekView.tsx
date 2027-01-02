@@ -1,4 +1,4 @@
-import React, { useMemo, useCallback, useEffect, useState } from 'react'
+import React, { useMemo, useCallback } from 'react'
 import { formatDateForInput } from '@skylite/shared'
 import {
   View,
@@ -20,6 +20,7 @@ import { calendarFontSize, dayColumnWidth, FLOATING_BUTTON_CLEARANCE, weekTimeLi
 import { formatTimeSpan } from '../../lib/dates'
 import { useTimeFormat } from '../../hooks/useTimeFormat'
 import { usePeriodSwipe } from '../../hooks/usePeriodSwipe'
+import { useHouseholdNow } from '../../hooks/useHouseholdNow'
 import { useScrollToNow } from '../../hooks/useScrollToNow'
 import { PERIOD_ACTIONS } from '../../lib/calendar-swipe'
 import { resolveEventColor } from '../../lib/event-colors'
@@ -269,14 +270,8 @@ export default function WeekView({
   const labelFont = calendarFontSize(10, bp)
   // The text size setting times iOS Dynamic Type, which the Text component follows too.
   const textScale = factor * useWindowDimensions().fontScale
-  const scroll = useScrollToNow(hourHeight, todayRequest)
-  const [currentTime, setCurrentTime] = useState(new Date())
-
-  // Update current time every minute
-  useEffect(() => {
-    const interval = setInterval(() => setCurrentTime(new Date()), 60000)
-    return () => clearInterval(interval)
-  }, [])
+  const scroll = useScrollToNow(hourHeight, todayRequest, householdTimezone)
+  const now = useHouseholdNow(householdTimezone)
 
   const weekDays = useMemo(() => {
     const days: Date[] = []
@@ -372,18 +367,9 @@ export default function WeekView({
     return { allDayByDay: allDay, timedByDay: timed }
   }, [events, weekDays, hourHeight, minBlockHeight])
 
-  // Current time line position
-  const currentTimeTop = useMemo(() => {
-    return (
-      currentTime.getHours() * hourHeight +
-      (currentTime.getMinutes() / 60) * hourHeight
-    )
-  }, [currentTime, hourHeight])
-
-  const todayIndex = useMemo(
-    () => weekDays.findIndex((d) => isSameDay(d, currentTime)),
-    [weekDays, currentTime]
-  )
+  // The current time line: the household's day and minute, as the events are its wall clock.
+  const currentTimeTop = (now.minute / 60) * hourHeight
+  const todayIndex = weekDays.findIndex((d) => formatDateForInput(d) === now.today)
 
   const selectedIndex = weekDays.findIndex((d) => isSameDay(d, selectedDate))
   const selectedLine = useMemo(() => shadedLine(colors, colors.primarySelected), [colors])
@@ -440,7 +426,7 @@ export default function WeekView({
       <View style={styles.headerRow}>
         <View style={styles.timeGutterHeader} />
         {weekDays.map((day, i) => {
-          const today = isSameDay(day, new Date())
+          const today = i === todayIndex
           const selected = i === selectedIndex
           const weather = forecastByDate.get(formatDateForInput(day))
           return (

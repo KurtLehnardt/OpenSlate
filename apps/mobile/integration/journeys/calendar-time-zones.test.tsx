@@ -20,6 +20,7 @@ const launch = (timezone: string) =>
       await own('Late film', '2026-12-02T22:30:00', '2026-12-02T23:45:00')
       await own('Early run', '2026-12-10T00:30:00', '2026-12-10T01:00:00')
       await own('Party', '2026-12-05T22:00:00', '2026-12-06T01:00:00')
+      await own('Concert', '2026-12-08T22:00:00', '2026-12-09T00:00:00')
       await ctx.repos.icsSubscriptions.create(
         { id: 'ics-holidays', household_id: ID.household, url: 'https://example.test/holidays.ics', name: 'Holidays', color: MEMBER_COLORS[1], memberIds: [] },
         { body: HOLIDAY, etag: '"1"', lastModified: null, at: '2026-12-01T13:55:00.000Z' }
@@ -35,7 +36,7 @@ const launch = (timezone: string) =>
     },
   })
 
-const TITLES = ['Birthday', 'Late film', 'Early run', 'Party', 'Soccer', 'Piano', 'Dentist', 'Work trip', 'Book fair', 'Bake sale', 'Holiday']
+const TITLES = ['Birthday', 'Late film', 'Early run', 'Party', 'Concert', 'Soccer', 'Piano', 'Dentist', 'Work trip', 'Book fair', 'Bake sale', 'Holiday']
 const LAST = 12
 const listed = () => TITLES.filter((title) => document.querySelector(`[data-app-root] [aria-label^="${title}, "]:not([aria-label*="multi-day event"])`) !== null)
 
@@ -50,7 +51,7 @@ async function daysOf(show: (day: number) => Promise<void>): Promise<Record<stri
 }
 
 const WRITTEN = {
-  Birthday: [9], 'Late film': [2], 'Early run': [10], Party: [5, 6], Soccer: [2], Piano: [1],
+  Birthday: [9], 'Late film': [2], 'Early run': [10], Party: [5, 6], Concert: [8], Soccer: [2], Piano: [1],
   // No zone of its own: 10:00 on the 3rd, wherever the household is.
   'Bake sale': [3],
   // All day: their dates, whatever the zones are.
@@ -70,5 +71,54 @@ it.each([
   await app.press(/^December 1, /)
   await app.press('Day view')
   expect(await daysOf(async (day) => (day === 1 ? undefined : app.press('Next day')))).toEqual(expected)
+
+  await app.press('Month view')
+  await app.press(/^December 2, /)
+  await app.press('Schedule view')
+  const inSchedule: Record<string, number[]> = Object.fromEntries(TITLES.map((t) => [t, []]))
+  for (const { day, label } of schedule()) {
+    const title = TITLES.find((t) => label.startsWith(`${t}, `))
+    if (title && day <= LAST) inSchedule[title].push(day)
+  }
+  expect(inSchedule).toEqual(expected)
+  await app.advance(30_000)
+})
+
+/** The rows of the schedule in December, each with the day of the heading above it. */
+function schedule(): { day: number; label: string; row: HTMLElement }[] {
+  const rows: { day: number; label: string; row: HTMLElement }[] = []
+  let day = 0
+  for (const el of Array.from(document.querySelectorAll<HTMLElement>('[data-app-root] *'))) {
+    const heading = el.childElementCount === 0 && /^[A-Z][a-z]+day, ([A-Z][a-z]+) (\d+)$/.exec(el.textContent ?? '')
+    if (heading) day = heading[1] === 'December' ? Number(heading[2]) : 0
+    const label = el.getAttribute('aria-label')
+    if (day > 0 && label) rows.push({ day, label, row: el })
+  }
+  return rows
+}
+
+it('the schedule lists what began before its first day, and each row of a trip opens the event', { timeout: 60_000 }, async () => {
+  const app = await launch('America/New_York')
+  // The list begins on the 8th: the second day of the holiday, which a subscription holds.
+  await app.press(/^December 9, /)
+  await app.press('Schedule view')
+  const named = (title: string) => schedule().filter((r) => r.label.startsWith(`${title}, `))
+  expect(named('Holiday').map((r) => [r.day, r.label])).toEqual([[8, expect.stringMatching(/^Holiday, All day, day 2 of 2, /)]])
+
+  await app.press('Month view')
+  await app.press(/^December 5, /)
+  await app.press('Schedule view')
+  expect(named('Party').map((r) => [r.day, r.label])).toEqual([
+    [5, 'Party, 10:00 PM - 1:00 AM, day 1 of 2'],
+    [6, 'Party, Until 1:00 AM, day 2 of 2'],
+  ])
+  const opened: string[] = []
+  for (const label of named('Party').map((r) => r.label)) {
+    await app.press(label)
+    opened.push(JSON.stringify(app.route()))
+    expect(app.route().pathname).toMatch(/^\/event\//)
+    await app.press('Back')
+  }
+  expect(opened[1]).toBe(opened[0])
   await app.advance(30_000)
 })

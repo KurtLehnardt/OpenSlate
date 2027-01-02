@@ -45,7 +45,7 @@ export function EventToChangeForm({ ready }: { ready: boolean }) {
 function Sheet({ id, event, onClose }: EventToChange & { onClose: () => void }) {
   const { colors } = useAppTheme()
   const styles = useMemo(() => makeStyles(colors), [colors])
-  const { members } = useHousehold()
+  const { members, timezone } = useHousehold()
   const { targets, defaultId } = useCalendarTargets()
   const save = useSaveNewEvent()
   // The form is still there while the note is written, and a second tap on Save would add the event again.
@@ -65,6 +65,7 @@ function Sheet({ id, event, onClose }: EventToChange & { onClose: () => void }) 
       <EventForm
         initialValues={{ title: event.title, start_time: event.start, end_time: event.end, all_day: event.allDay }}
         exactTimes
+        householdTimezone={timezone}
         members={members.map(({ id: memberId, name, color, avatar_url }) => ({ id: memberId, name, color, avatar_url }))}
         calendarTargets={targets}
         defaultCalendarId={defaultId}
