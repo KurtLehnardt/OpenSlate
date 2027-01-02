@@ -29,22 +29,14 @@ import { detailInZone, loadDeviceEventDetail, realDetailDeps, type DeviceEventDe
 import { removeDeviceEvent, saveDeviceEdit } from '../../lib/external-calendar/device/actions'
 import type { DeviceEventInput } from '../../lib/external-calendar/device/write'
 import { EXTERNAL_EVENTS_KEY, isForegroundTransition } from '../../lib/external-calendar/refresh'
+import { describeExternalWhen } from '../../lib/external-calendar/detail'
+import { eventDays } from '../../lib/event-days'
 import { FAMILY_LABEL } from '../../lib/external-calendar/to-calendar-event'
 import { createAfterDismiss } from '../../lib/after-dismiss'
 import { deleteAccessNow, deleteIsGated, requireDeleteAccess } from '../../lib/delete-guard'
 import { useDeviceMode } from '../../hooks/useDeviceMode'
 import { useLeaveScreen } from '../../components/layout/useLeaveScreen'
 import { homePath } from '../../lib/shell/route'
-
-function formatDate(iso: string): string {
-  const d = new Date(iso)
-  const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
-  const months = [
-    'January', 'February', 'March', 'April', 'May', 'June',
-    'July', 'August', 'September', 'October', 'November', 'December',
-  ]
-  return `${days[d.getDay()]}, ${months[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}`
-}
 
 function describeRecurrence(rule: string): string {
   if (rule.includes('DAILY')) return 'Repeats daily'
@@ -288,6 +280,10 @@ export default function EventDetailScreen() {
     )
   }
 
+  // An event of several days names its first and its last, in the words of a subscribed one (app/event/external.tsx).
+  const days = eventDays(event)
+  const when = describeExternalWhen(event, timeFmt.formatHHmm)
+
   return (
     <View style={styles.container}>
       {header}
@@ -306,14 +302,16 @@ export default function EventDetailScreen() {
         {/* Date & Time */}
         <View style={styles.section}>
           <Text style={styles.sectionLabel}>Date</Text>
-          <Text style={styles.sectionValue}>{formatDate(event.start_time)}</Text>
+          <Text style={styles.sectionValue}>{when.date}</Text>
         </View>
         <View style={styles.section}>
           <Text style={styles.sectionLabel}>Time</Text>
           <Text style={styles.sectionValue}>
             {event.all_day
               ? 'All Day'
-              : timeFmt.formatTimeRange(new Date(event.start_time), event.end_time ? new Date(event.end_time) : null)}
+              : days && days.last > days.first
+                ? when.time
+                : timeFmt.formatTimeRange(new Date(event.start_time), event.end_time ? new Date(event.end_time) : null)}
           </Text>
         </View>
 
