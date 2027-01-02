@@ -3,7 +3,8 @@
  * under plain node. Widths are in points.
  */
 
-import { formatDateForInput, toHouseholdTime } from '@skylite/shared'
+import { formatDateForInput } from '@skylite/shared'
+import { eventDays, isOnDay } from './event-days'
 import { DEFAULT_MASTER_WIDTH, DETAIL_MIN_WIDTH, type Breakpoint } from './layout'
 import { parseWallClock } from './wallclock'
 
@@ -208,9 +209,9 @@ export function weekQueryRange(weekStart: Date): DateRange {
 
 /**
  * Events query range for a single day. The end is padded by one day (and the
- * start by one day, within the buffer below) so the household-timezone filter
- * still sees events whose stored instant falls on a neighbouring device-local
- * day. The start is padded back by 7 days, the same buffer the month query
+ * start by one day, within the buffer below) so that an all-day event of a
+ * device calendar, which is on the device's midnights, is read whatever the
+ * household's zone is (lib/event-days.ts). The start is padded back by 7 days, the same buffer the month query
  * uses, because the query matches on `start_time`: multi-day events that began
  * earlier but still overlap the day would otherwise be dropped.
  */
@@ -238,38 +239,19 @@ export function selectedDayQueryRange(selectedDate: Date, monthRange: DateRange)
 }
 
 /**
- * Re-express a stored instant as wall-clock time in the household's timezone,
- * the same conversion the month grid uses. Falls back to the device's local
- * time when there is no timezone or it is invalid.
- */
-export function toHouseholdDate(iso: string, householdTimezone?: string): Date {
-  const d = new Date(iso)
-  if (!householdTimezone || Number.isNaN(d.getTime())) return d
-  try {
-    return toHouseholdTime(d, householdTimezone)
-  } catch {
-    return d
-  }
-}
-
-/**
- * Events that overlap the calendar day `day` (whose local fields name the
- * day) in household time, including the middle days of multi-day events.
- * Order is preserved.
+ * Events that are on the calendar day `day` (whose local fields name the day),
+ * including the middle days of multi-day events. The month grid takes the days
+ * of an event from the same function (lib/event-days.ts). Order is preserved.
  */
 export function eventsOnDay<T extends { start_time: string; end_time?: string }>(
   events: T[],
   day: Date,
   householdTimezone?: string,
 ): T[] {
-  const dayStart = new Date(day.getFullYear(), day.getMonth(), day.getDate())
-  const dayEnd = new Date(day.getFullYear(), day.getMonth(), day.getDate(), 23, 59, 59)
+  const key = formatDateForInput(day)
   return events.filter((event) => {
-    const start = toHouseholdDate(event.start_time, householdTimezone)
-    if (Number.isNaN(start.getTime())) return false
-    let end = event.end_time ? toHouseholdDate(event.end_time, householdTimezone) : start
-    if (Number.isNaN(end.getTime()) || end < start) end = start
-    return start <= dayEnd && end >= dayStart
+    const days = eventDays(event, householdTimezone)
+    return days !== null && isOnDay(days, key)
   })
 }
 

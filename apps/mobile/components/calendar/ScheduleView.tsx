@@ -132,10 +132,10 @@ export default function ScheduleView({
 
   const sections: Section[] = useMemo(() => {
     if (singleDay) {
-      // Same household-timezone day test as the month grid, so the pane lists
+      // The same day test as the month grid (lib/event-days.ts), so the pane lists
       // exactly what the selected cell shows, multi-day spans included.
       const key = toLocalDateKey(selectedDate)
-      // Timed for the calendar trace: every event of the range goes through the household-zone conversion.
+      // Timed for the calendar trace: the days of every event of the range are worked out.
       const dayEvents = calTimed('day.layout', () => eventsOnDay(events, selectedDate, householdTimezone), (shown) => ({
         events: events.length,
         shown: shown.length,
