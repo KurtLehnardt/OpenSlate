@@ -463,27 +463,25 @@ function MonthView({
   const barLaneHeight = barHeight + BAR_GAP
   const cellWidth = dayColumnWidth(containerWidth, GRID_PADDING)
   const cellMode = monthCellMode(cellWidth)
-  // At medium and expanded the rows share the available height, less the
-  // bottom inset kept clear for the floating Today and + buttons; phones keep
-  // the compact fixed height.
-  const gridBottomInset = isLarge ? FLOATING_BUTTON_CLEARANCE : 0
+  // The grid ends above the floating Today and + buttons at every width. At
+  // medium and expanded the rows share that height; phones keep the compact
+  // fixed height while their weeks fit in it.
+  const gridBottomInset = FLOATING_BUTTON_CLEARANCE
+  const roomForRows = gridHeight - gridBottomInset
+  const fixedRowHeight = monthRowMinHeight(cellMode, laneCount * barLaneHeight)
+  // A phone whose weeks would reach under the buttons shares the room instead, so fewer events fit in a cell.
+  // Where even that is too little (a small phone), the grid scrolls.
+  const squeezed = !isLarge && gridHeight > 0 && rows.length * fixedRowHeight > roomForRows
+  const fitted = larger || squeezed
   const parts = {
     header: box(CHIP_CELL_HEADER_HEIGHT),
     lane: barLaneHeight,
     item: cellMode === 'chips' ? box(CHIP_HEIGHT) + BAR_GAP : box(DOT_SIZE) + BAR_GAP,
     footer: box(CHIP_CELL_FOOTER_HEIGHT),
   }
-  const fit = larger
-    ? monthFitRows(gridHeight - gridBottomInset, rows.length, parts, laneCount, cellMode === 'chips', isLarge)
-    : {
-        rowHeight: monthRowHeight(
-          gridHeight - gridBottomInset,
-          rows.length,
-          monthRowMinHeight(cellMode, laneCount * barLaneHeight),
-          isLarge
-        ),
-        lanes: laneCount,
-      }
+  const fit = fitted
+    ? monthFitRows(roomForRows, rows.length, parts, laneCount, cellMode === 'chips', isLarge || !larger)
+    : { rowHeight: monthRowHeight(roomForRows, rows.length, fixedRowHeight, isLarge), lanes: laneCount }
   const { rowHeight } = fit
   const barAreaHeight = fit.lanes * barLaneHeight
   const smallFont = calendarFontSize(9, bp)
@@ -532,18 +530,18 @@ function MonthView({
 
       {/* Calendar grid */}
       <View
-        style={[styles.gridArea, !larger && gridBottomInset > 0 && { paddingBottom: gridBottomInset }]}
+        style={[styles.gridArea, isLarge && !fitted && { paddingBottom: gridBottomInset }]}
         onLayout={onGridLayout}
       >
-      <GridScroll scroll={larger}>
+      <GridScroll always={!isLarge} scrolls={fitted}>
       <Animated.View
         key={slide.gen}
         {...swipe.panHandlers}
         style={{ transform: [{ translateX: slide.value }] }}
       >
         {rows.map((row, rowIndex) => {
-          // With larger text a week keeps room for its own bars only, so a week without any shows more events.
-          const rowBarArea = larger
+          // Where the rows are fitted, a week keeps room for its own bars only, so a week without any shows more events.
+          const rowBarArea = fitted
             ? Math.min(fit.lanes, barsByRow[rowIndex].reduce((n, bar) => Math.max(n, bar.lane + 1), 0)) * barLaneHeight
             : barAreaHeight
           return (
@@ -612,7 +610,7 @@ function MonthView({
               const eventCount = dayEvents.length
               let shownEvents = singleDayEvents.slice(0, MAX_CELL_EVENTS)
               let moreCount = Math.max(0, eventCount - MAX_CELL_EVENTS)
-              if (larger) {
+              if (fitted) {
                 const bars = barsByRow[rowIndex].filter(
                   (bar) => bar.lane < fit.lanes && colIndex >= bar.startCol && colIndex < bar.startCol + bar.span
                 ).length
@@ -714,14 +712,18 @@ function MonthView({
 }
 
 /**
- * With larger text a month may be taller than the screen (a phone, six rows with
- * bars): it then scrolls, clear of the floating buttons, instead of being cut.
- * At the normal size the grid stands as it did, with no ScrollView around it.
+ * With larger text, or on a small phone, a month may be taller than the room
+ * above the floating buttons (six rows with bars): it then scrolls, clear of the
+ * buttons, instead of being cut.
+ *
+ * A phone (`always`) has the ScrollView at all times and only switches its scrolling: events that arrive can change
+ * what fits, and a wrapper that came or went then would draw the grid anew and drop a swipe under way. Wider screens
+ * have it only while they scroll.
  */
-function GridScroll({ scroll, children }: { scroll: boolean; children: React.ReactNode }) {
-  if (!scroll) return <>{children}</>
+function GridScroll({ always, scrolls, children }: { always: boolean; scrolls: boolean; children: React.ReactNode }) {
+  if (!always && !scrolls) return <>{children}</>
   return (
-    <ScrollView contentContainerStyle={GRID_SCROLL_CONTENT} alwaysBounceVertical={false}>
+    <ScrollView contentContainerStyle={GRID_SCROLL_CONTENT} scrollEnabled={scrolls} alwaysBounceVertical={false}>
       {children}
     </ScrollView>
   )

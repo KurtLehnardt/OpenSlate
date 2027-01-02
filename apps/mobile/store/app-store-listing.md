@@ -23,7 +23,7 @@ file.
 | App Name | 2–30 chars | **26** | `OpenSlate: Family Calendar` |
 | Subtitle | 30 chars | **26** | `Chores, lists & meal plans` |
 | Promotional Text | 170 chars | **168** | see below |
-| Description | 4,000 chars | **3,857** | see below |
+| Description | 4,000 chars | **3,892** | see below |
 | Keywords | 100 **bytes** | **97** | see below |
 | What's New | 4,000 chars | **154** | not shown for 1.0; copy for 1.0.1 below |
 | Copyright | — | — | `2026 OpenSlate` — replace with the legal entity name once one exists |
@@ -56,7 +56,7 @@ OpenSlate keeps a household on the same page.
 A family calendar you can read at a glance, chores that are actually worth something, shopping lists, and a meal plan for the week ahead. No OpenSlate account to create.
 
 A FAMILY CALENDAR
-See the month, the week, the day or a running schedule. Add an event in a few taps, give it to a family member, and it shows in their colour. Tap a name to see one person's week. Count down the days to a birthday or a trip.
+See the month, the week, the day or a running schedule. Add an event in a few taps, give it to a family member, and it shows in their colour. Tap a name to see one person's week. An event you add in OpenSlate can count down the days, to a birthday or a trip.
 
 YOUR OTHER CALENDARS
 Turn on the iCloud, Google, Outlook or Exchange calendars already set up on your device, and add or change their events from OpenSlate. Calendar data is read and written on this device only, and you choose which calendars OpenSlate can see. Paste a school or team calendar link and its events appear next to yours. Got a school letter instead? Import its dates from a photo or a PDF, and check each one before it is added.
@@ -117,7 +117,7 @@ budget. Terms already in the name or subtitle are omitted because Apple indexes
 those fields too.
 
 ```
-pantry,household,kids,stars,allowance,routine,todo,recipes,organizer,planner,grocery,tasks,shared
+pantry,household,kids,stars,countdown,routine,todo,recipes,organizer,planner,grocery,tasks,shared
 ```
 
 ### What's New (copy for version 1.0.1)

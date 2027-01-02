@@ -10,7 +10,29 @@ import {
   movedDishIds,
   removeDishPrompt,
   removeMealPrompt,
+  shrinksToOneLine,
 } from './meal-sheet'
+
+describe('shrinksToOneLine', () => {
+  it('takes one word of at most 14 characters', () => {
+    expect(shrinksToOneLine('Quesadillas')).toBe(true)
+    expect(shrinksToOneLine(' Jambalaya ')).toBe(true)
+    expect(shrinksToOneLine('Pfannkuchenauf')).toBe(true)
+    expect(shrinksToOneLine('Pfannkuchenaufl')).toBe(false)
+  })
+
+  it('leaves a name that can wrap by itself', () => {
+    expect(shrinksToOneLine('Overnight oats')).toBe(false)
+    expect(shrinksToOneLine('Stir-fry')).toBe(false)
+    expect(shrinksToOneLine('Mac/cheese')).toBe(false)
+  })
+
+  it('leaves Chinese, Japanese, Korean and Thai, which break between characters', () => {
+    for (const title of ['宫保鸡丁', 'カレーライス', 'おにぎり', '비빔밥', 'ผัดไทย', '𠮷野家']) {
+      expect(shrinksToOneLine(title)).toBe(false)
+    }
+  })
+})
 
 const recipe = (id: string, title: string, ingredients: string[]) => ({ id, title, ingredients, tags: [] as string[] })
 const RECIPES = new Map([

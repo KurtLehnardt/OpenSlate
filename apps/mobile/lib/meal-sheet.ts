@@ -73,6 +73,25 @@ export function cellLines(titles: readonly string[], roomy: boolean): CellLines 
   return { lines, more, moreText: more === 0 ? null : roomy ? `+${more} more` : `+${more}` }
 }
 
+/** The longest word a phone's cell shrinks to one line. */
+const LONGEST_SHRUNK_WORD = 14
+
+/**
+ * Where a line may break with no space: after a hyphen or a slash, and between the characters of Thai, Chinese,
+ * Japanese and Korean (their blocks, the full-width forms and the rare ideographs outside the basic plane).
+ */
+const BREAKS_WITHOUT_SPACES = /[-/\u0E00-\u0E7F\u1100-\u11FF\u2E80-\u9FFF\uAC00-\uD7AF\uD840-\uD87F\uF900-\uFAFF\uFF00-\uFFEF]/
+
+/**
+ * Whether a phone's cell keeps `title` on one line and makes it smaller. iOS shrinks it as far as it takes: React
+ * Native 0.81 (Fabric) reads no `minimumFontScale`, so the only limit is 4pt. Only one short word gets this, which
+ * would otherwise be broken in the middle; every other name wraps over two lines at its usual size.
+ */
+export function shrinksToOneLine(title: string): boolean {
+  const word = title.trim()
+  return !/\s/.test(word) && [...word].length <= LONGEST_SHRUNK_WORD && !BREAKS_WITHOUT_SPACES.test(word)
+}
+
 /** The line VoiceOver reads for a flagged dish: "Warning: satay sauce: contains peanut." */
 export const dishWarningSentence = (dish: Pick<DishView, 'title' | 'problem'>): string =>
   dish.problem ? `Warning: ${dish.title}: ${dish.problem}.` : ''

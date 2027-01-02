@@ -22,10 +22,10 @@ On first launch, setup asks for a household name and one or more family members 
 
 WHERE EACH FEATURE IS
 - Today: the day's events, chores and dinner. The first tab on an iPad; on an iPhone turn it on in More > Display > Today screen. More is then a button on Today.
-- Calendar: month, week, day and schedule. Tap + > New event, or + > Import events to read dates from a photo, PDF or pasted text, on the device.
-- Tasks: chores with stars. Mark one done to add stars. Rewards, at the top: a child asks for one, an adult approves it.
+- Calendar: month, week, day and schedule. Tap + > New event, or + > Import events to read dates from a photo, PDF or pasted text, on the device. In an event added in OpenSlate, Show countdown counts the days to it above the calendar.
+- Tasks: chores with stars. Mark one done to add stars. Rewards, at the top: a child asks for one, an adult approves it. Wall display, the grid button at the top, shows each person's chores side by side on the full screen.
 - Lists: shopping and to-do lists.
-- Meals: the week, Plan my week, All recipes, Pantry. In All recipes, Starter recipes adds a set to try, and What can I make? finds recipes for ingredients you pick, type or say.
+- Meals: the week, Plan my week, Recipes, Pantry. In Recipes, Starter recipes adds a set to try, and What can I make? finds recipes for ingredients you pick, type or say.
 - More: all settings, in six groups.
 
 HOUSEHOLD SHARING (OPTIONAL, OFF BY DEFAULT)

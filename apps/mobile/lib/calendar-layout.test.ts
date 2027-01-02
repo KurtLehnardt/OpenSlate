@@ -17,6 +17,9 @@ import {
   monthRowMinHeight,
   rangeCovers,
   selectedDayQueryRange,
+  timeTextWidth,
+  weekTimeLines,
+  wrappedLines,
 } from './calendar-layout'
 import { isSplit } from './layout'
 
@@ -245,6 +248,46 @@ describe('multi-day events in the selected-day pane', () => {
     const day = selectedDayQueryRange(selected, may)
     expect(day).not.toBeNull()
     expect(Date.parse(trip.start_time)).toBeGreaterThanOrEqual(Date.parse(day!.start))
+  })
+})
+
+describe('the time in a week view block', () => {
+  /** An hour is 60pt; a column of a 13-inch iPad is about 126pt, of an iPad 768pt wide about 102pt. */
+  const block = (width: number, minutes: number, scale = 1) =>
+    ({ width: width - 2, height: Math.round(minutes * (scale > 1 ? scale : 1)), fontSize: 11, scale })
+
+  it('is one line where the column holds it', () => {
+    expect(weekTimeLines('8:00 to 9:00 AM', block(126, 60))).toBe(1)
+    expect(weekTimeLines('10:00 to 10:45 AM', block(126, 45))).toBe(1)
+  })
+
+  it('wraps to two lines where it is longer than the column and the block is tall enough', () => {
+    expect(weekTimeLines('10:30 AM to 12:00 PM', block(126, 90))).toBe(2)
+    expect(weekTimeLines('11:00 AM to 12:00 PM', block(102, 60))).toBe(2)
+  })
+
+  it('is left out where it could only be cut', () => {
+    // A 45-minute block has room for one line only.
+    expect(weekTimeLines('10:00 to 10:45 AM', block(102, 45))).toBe(0)
+    // Two events side by side: "11:00" alone is wider than the block.
+    expect(weekTimeLines('11:00 to 11:45 AM', block(40, 45))).toBe(0)
+    // Too short for any line under the title.
+    expect(weekTimeLines('9:00 to 9:15 AM', block(126, 20))).toBe(0)
+    // Extra large text on a narrow column would need three lines.
+    expect(weekTimeLines('11:00 AM to 12:00 PM', block(94, 120, 1.5))).toBe(0)
+  })
+
+  it('counts lines at word breaks, and none when a word does not fit', () => {
+    expect(wrappedLines('16:00 to 17:30', 200, 11)).toBe(1)
+    expect(wrappedLines('16:00 to 17:30', 60, 11)).toBe(2)
+    expect(wrappedLines('16:00 to 17:30', 20, 11)).toBe(0)
+    expect(timeTextWidth('10:00', 10)).toBeCloseTo(28.9)
+  })
+
+  it('does not estimate a time narrower than the system font draws it, as nothing may have to shrink', () => {
+    // Widths of the system font at 11pt, measured with AppKit.
+    const measured = { '4444': 28.58, '00:00': 31.31, '8:00': 24.41, AM: 17.16, PM: 16.74, 'p.m.': 22.97, '8:00 to 9:00\u00a0AM': 85.97 }
+    for (const [text, width] of Object.entries(measured)) expect(timeTextWidth(text, 11)).toBeGreaterThanOrEqual(width)
   })
 })
 
