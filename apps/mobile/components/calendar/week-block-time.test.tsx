@@ -49,16 +49,18 @@ function week(bp: string, width: number) {
   const block = (title: string) => host.querySelector<HTMLElement>(`[aria-label^="${title},"]`)!
   /** The time line of a block, the text after its title. */
   const time = (title: string) => block(title).querySelectorAll('span')[1] as HTMLElement | undefined
-  return { block, time }
+  /** Its words, with the no-break spaces shown as "_". */
+  const words = (title: string) => time(title)?.textContent?.replace(/\u00a0/g, '_')
+  return { block, time, words }
 }
 
 describe('the time on a week view block', () => {
-  it('on a 13-inch iPad says AM once and fits on one line', () => {
-    const { time } = week('expanded', 932)
-    expect(time('Yoga')?.textContent).toBe('8:00 to 9:00 AM')
-    expect(time('Bank')?.textContent).toBe('10:00 to 10:45 AM')
+  it('on a 13-inch iPad says AM once and fits on one line, and keeps AM with its time', () => {
+    const { time, words } = week('expanded', 932)
+    expect(words('Yoga')).toBe('8:00 to 9:00_AM')
+    expect(words('Bank')).toBe('10:00 to 10:45_AM')
     expect(time('Bank')?.getAttribute('data-lines')).toBe('1')
-    expect(time('Hike')?.textContent).toBe('10:30 AM to 12:00 PM')
+    expect(words('Hike')).toBe('10:30_AM to 12:00_PM')
     expect(time('Hike')?.getAttribute('data-lines')).toBe('2')
   })
 

@@ -83,7 +83,7 @@ export function calendarFontSize(size: number, bp: Breakpoint): number {
 }
 
 /** Advance widths of the system font as parts of the font size, measured roughly and on the generous side. */
-const ADVANCE: Record<string, number> = { ':': 0.28, ' ': 0.26, '.': 0.28, t: 0.38, o: 0.58, A: 0.68, P: 0.65, M: 0.87 }
+const ADVANCE: Record<string, number> = { ':': 0.28, ' ': 0.26, '\u00a0': 0.26, '.': 0.28, t: 0.38, o: 0.58, A: 0.68, P: 0.65, M: 0.87 }
 const DIGIT_ADVANCE = 0.64
 const OTHER_ADVANCE = 0.62
 
@@ -98,7 +98,8 @@ export function timeTextWidth(text: string, fontSize: number): number {
 export function wrappedLines(text: string, width: number, fontSize: number): number {
   let lines = 1
   let line = ''
-  for (const word of text.split(/\s+/)) {
+  // At ordinary spaces only: a no-break space holds its two sides together.
+  for (const word of text.split(' ')) {
     if (timeTextWidth(word, fontSize) > width) return 0
     const longer = line ? `${line} ${word}` : word
     if (timeTextWidth(longer, fontSize) <= width) line = longer

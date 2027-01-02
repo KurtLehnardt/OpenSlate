@@ -646,12 +646,14 @@ export default function WeekView({
                 : ''
               // A phone's columns are too narrow for a time: the block's place in the grid shows it, and VoiceOver
               // reads it in full. Wider screens say AM or PM once and may wrap.
-              const time =
+              const span =
                 bp === 'compact'
                   ? ''
                   : end
                   ? formatTimeSpan(timeFmt.formatTime(start), timeFmt.formatTime(end))
                   : timeFmt.formatTime(start)
+              // A wrapped line does not part a time from its AM or PM.
+              const time = span.replace(/ (?=[AP]M\b)/g, '\u00a0')
               const timeLines = time
                 ? weekTimeLines(time, { width: colWidth - 2, height, fontSize: smallFont, scale: textScale })
                 : 0
