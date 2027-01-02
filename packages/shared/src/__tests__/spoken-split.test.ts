@@ -1,6 +1,6 @@
-/** The rule for "and" (./split.ts). */
+/** The rule for "and" (../spoken/split.ts). */
 import { describe, expect, it } from 'vitest'
-import { splitItems } from './split'
+import { splitItems } from '../spoken/split'
 
 describe('splitItems', () => {
   it.each<[string, string[]]>([

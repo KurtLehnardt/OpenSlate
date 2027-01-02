@@ -1,6 +1,6 @@
 # Smart home and voice: decision document and build plan
 
-Issue: #512. Status: phase 2 has begun. The command layer is built with the groceries (S2, section 5.1) and with adding an event, today and dinner (S3, section 5.3), and so are the bridge between it and App Intents (S1 and S4, section 5.2), the first Siri actions with their settings page (S5, section 5.4), the sync after a write by voice (S6, section 5.5), and the Siri actions for an event, today and dinner (S7, section 5.6). On an iPhone with iOS 27.3.1 the phrases of S5 and S7 **do not work by voice yet** (section 5.7). Nothing else of S5, S6 and S7 has been tried on a real device; section 13 has the steps. For Alexa (#554), the page that sets up a shared calendar is built (section 10.4), and nothing of it has been tried with an Echo. A trial of S10 is built behind a flag and has not been tried on a device (section 5.8). What is not described in sections 5.1 to 5.8 and 10.4 is a plan.
+Issue: #512. Status: phase 2 has begun. The command layer is built with the groceries (S2, section 5.1) and with adding an event, today and dinner (S3, section 5.3), and so are the bridge between it and App Intents (S1 and S4, section 5.2), the first Siri actions with their settings page (S5, section 5.4), the sync after a write by voice (S6, section 5.5), and the Siri actions for an event, today and dinner (S7, section 5.6). On an iPhone with iOS 27.3.1 the phrases of S5 and S7 **do not work by voice yet** (section 5.7). Nothing else of S5, S6 and S7 has been tried on a real device; section 13 has the steps. For Alexa (#554), groceries, dinner and chores are built with a skill and a server of the family (section 10.5), and so is the page that sets up a shared calendar (section 10.4). Nothing of either has been tried with an Echo. A trial of S10 is built behind a flag and has not been tried on a device (section 5.8). What is not described in sections 5.1 to 5.8, 10.4 and 10.5 is a plan.
 
 The order was decided by the owner: **Apple first.** Google Home (#553) and Alexa (#554) have their own issues and come later. This document therefore goes deep on Siri, Shortcuts, HomePod, the iPhone and the wall iPad. For Google, Alexa and Home Assistant it holds the comparison, the bridges that work without a server, and the server question, so that somebody can pick them up later.
 
@@ -12,8 +12,8 @@ All outside facts were read on **2026-12-29** in the sources of section 16. A nu
 2. Every platform uses **one command layer** in TypeScript. Siri, a widget, and later Alexa or Google only deliver a typed command and speak the sentence that comes back.
 3. Swift **never** writes to the database. It hands the command to the JavaScript of the app, which writes through the same repositories as the screens. The change log, the sync clock and the PIN rules therefore keep working without a second copy of them.
 4. The first useful thing is small: add a grocery item, add an event, ask what is on today and what is for dinner.
-5. A small server is **not** built now. It would be needed only for more than the calendar on Alexa (decision 4 in section 15) and for free-form Google requests, and it would end "nothing goes through a server of ours" for the families that use it.
-6. For Google and Alexa, a calendar that both sides already know (a Google or iCloud calendar) works without a server. For Alexa, Settings has a page for it (10.4). For groceries and dinner no such bridge was found.
+5. For Alexa, a family can run a small server of its own for groceries, dinner and chores (10.5). The developer still runs none, and every other family has the app without it. Free-form Google requests would need one too.
+6. For Google and Alexa, a calendar that both sides already know (a Google or iCloud calendar) works without a server. For Alexa, Settings has a page for it (10.4). For groceries, dinner and chores no such bridge was found, so Alexa needs the server of point 5.
 
 ## 2. What each platform can do
 
@@ -171,7 +171,7 @@ Rules of the layer:
 
 ### 5.1 What the first commands decided (S2)
 
-- **"And".** Commas, semicolons and line breaks separate two items. "And" separates them too, except in four cases: inside a name of a short list ("macaroni and cheese", "half and half"); after words that only describe what follows ("red and green peppers"); in an amount ("one and a half pounds", "a pound and a half of ground beef", "one hundred and fifty grams"); and in what a product is free of ("peanut and tree nut free granola", "nut, dairy and gluten free bread"), because otherwise the allergen itself would be on the list. Something that is mostly bought by itself counts there only when the list has already begun with a word that is hardly ever bought: "nut, milk and egg free cake" is one item, and "milk and gluten free bread" is two. "&" never separates. The rules and the lists are in `split.ts`.
+- **"And".** Commas, semicolons and line breaks separate two items. "And" separates them too, except in four cases: inside a name of a short list ("macaroni and cheese", "half and half"); after words that only describe what follows ("red and green peppers"); in an amount ("one and a half pounds", "a pound and a half of ground beef", "one hundred and fifty grams"); and in what a product is free of ("peanut and tree nut free granola", "nut, dairy and gluten free bread"), because otherwise the allergen itself would be on the list. Something that is mostly bought by itself counts there only when the list has already begun with a word that is hardly ever bought: "nut, milk and egg free cake" is one item, and "milk and gluten free bread" is two. "&" never separates. The rules and the lists are in `packages/shared/src/spoken/split.ts`, where the Alexa skill (10.4) uses them too.
 - **How a wrong split is heard.** The names alone do not tell it: "milk and eggs" sounds the same as one item and as two. The answer therefore says the number when there are several items, or when one name contains "and": "Added 2 things to Groceries: milk and eggs.", "Added one thing to Groceries: macaroni and cheese." One plain item is "Added milk to Groceries."
 - **An item that is already on the list,** open or checked off, gets a line of its own, exactly as when it is typed. Nothing is merged and no check mark is removed. "Organize" merges.
 - **Which list.** The one of the meal plan settings, else the default shopping list, else the first shopping list. Without one, adding makes `Groceries`; a question makes nothing.
@@ -418,6 +418,7 @@ A speaker hears everybody in the room. The rules are therefore about the **devic
 | Add a grocery item | yes | yes | yes, recognized voice | yes |
 | Add an event | yes, after a confirmation | yes, after a confirmation | the same | the same |
 | Hear the grocery list | yes | yes | yes | yes |
+| Mark a chore as done for a person who is named | Only Alexa sends this, and any Echo of the connected account may (10.5) | the same | the same | the same |
 | Hear the calendar, dinner, "what is X doing" | yes | only if the setting allows it | only if the setting allows it | yes, because the same is on its screen |
 | Change an event | yes, read back | after unlocking | no, "please use your phone" | yes, read back |
 | Delete, no PIN set | after a confirmation | after unlocking | no | after a confirmation |
@@ -453,6 +454,7 @@ A speaker hears everybody in the room. The rules are therefore about the **devic
 - Phases 2 to 5 send nothing to the developer and nothing to a new party. No new App Privacy type is expected. `store/app-privacy.md` gets a sentence that explains why.
 - PRIVACY.md and `docs/privacy-policy.md` change in the **same** pull request as each feature: what Siri can add and read, that Apple processes the speech under its own terms, that Apple may extract anonymized App Shortcut phrases [2], the setting for speaking, and the sync run after a voice write.
 - iOS 27 schemas work best when events and lists are known to the search index of the device. That puts titles into an index outside of our database. It is an open decision (section 15). If the family says no, Siri can still search through our code at the moment of the request.
+- Alexa (10.5) is the exception to the first point. It is off until a parent connects it, and only in builds that have the address of a server. Then a copy of the groceries, dinners, chores and names is on the family's own server, and Amazon gets each question and each answer.
 - The trial of section 5.8 puts nothing into that index. It is not in the store build, and what it receives and says is what the privacy policy already describes for groceries with Siri, so the policy does not change with it. It has to be read again before the flag goes away.
 - The command queue holds spoken text for a moment. It is deleted when it is applied and when the app's data is erased.
 
@@ -492,9 +494,9 @@ The calendar bridge needs **no code** to work. For Alexa the app has a page that
 | Cost | Small for one family. No numbers here, because the service is not chosen |
 | "Local first" | Would still hold for everybody who does not turn it on. The sentence "nothing goes through a server of ours" would need an exception, and the App Privacy label would probably need new entries |
 
-**Recommendation:** do not build it now. Use the calendar bridge, and look at it again when Siri has been in use in the family and the wish for Alexa is still there. Whether to build it is decision 4 in section 15.
+The owner decided on 2026-12-31 that groceries, dinner and chores must work with Alexa. What was built is not this live relay, because an iPad that sleeps would leave Alexa without an answer: see 10.5.
 
-### 10.4 Alexa: the way that is built, and what it cannot do (#554)
+### 10.4 Alexa: events through a shared calendar (#554)
 
 **Built: the shared calendar.** Settings, Calendars & weather, Alexa lets a parent choose the calendar that new events go to, among those that Alexa can link. The page then says what to do in the Alexa app, what to say, and what does not work.
 
@@ -510,10 +512,10 @@ The calendar bridge needs **no code** to work. For Alexa the app has a page that
 |---|---|---|---|---|
 | **1. A calendar that Alexa reads** | Add, hear, move and delete events [12][51] | Amazon copies the linked calendar to its cloud [12]. The company of the calendar already has it. Nobody else | None | **Built** |
 | **2. Alexa's shopping list** | Nothing. The interface ended on 1 July 2024 [13] | - | - | Not possible |
-| **3. A skill of our own with a relay** (10.3) | Everything: groceries, events, today, dinner, our own questions and confirmations | Amazon gets each request and each answer in plain text. So does the entrance of our relay | See below | **Open:** decision 4 |
+| **3. A skill of our own with a relay** (10.3) | Everything: groceries, events, today, dinner, our own questions and confirmations | Amazon gets each request and each answer in plain text. So does the entrance of our relay | See below | **Built** without a live relay, for groceries, dinner and chores: 10.5 |
 | **4. Home Assistant** | Not checked further. The family must run it, and our app would need a part for it | Depends on how the family connects it to Alexa | A computer at home | Not now |
 
-**What the relay would cost.** These are estimates from prices that were read on 2026-12-31, not measurements.
+**What a live relay would cost.** These are estimates from prices that were read on 2026-12-31, not measurements.
 
 - The wall iPad must be reachable within the eight seconds. So it asks every two seconds, which is about 1.3 million requests in a month, or it keeps one connection open.
 - AWS Lambda has 1 million requests and 400,000 GB-seconds free each month [56]. One iPad with an open request needs about 324,000 GB-seconds with 128 MB. So one family fits and a second one does not.
@@ -526,13 +528,75 @@ The calendar bridge needs **no code** to work. For Alexa the app has a page that
 |---|---|
 | The way chosen is written down with costs and data | Yes, here |
 | Add an event, ask for today's events | Yes, for events in the shared calendar. Events that are only in OpenSlate are not heard |
-| Add a grocery item, ask for dinner | **No.** Only with a skill and a relay |
+| Add a grocery item, ask for dinner | **No.** See 10.5 |
 | A question when several things match, a confirmation before deleting | Alexa's own behavior. Amazon's pages do not describe it, and OpenSlate cannot change it. To be tried |
 | Changes reach the household | Yes, but through the account of the calendar and not through Household sharing. Each device needs that account and the choice in Settings |
 | Off until a parent turns it on, can be disconnected | Yes |
 | The privacy policies are true | Yes, in the same pull request |
 
-So #554 stays open until decision 4 is made.
+### 10.5 Alexa: groceries, dinner and chores (#554)
+
+Decision 4 of section 15 was made by the owner on 2026-12-31: groceries, dinner and chores must work with Alexa. **Built**, and nothing of it has been tried with an Echo yet.
+
+**What can be said.** The skill is called "family slate", because Amazon does not allow the word "open" in the name of a skill [65]. It can be changed in the console while the skill is not published.
+
+| Say "Alexa, ask family slate ..." | What happens |
+|---|---|
+| "to add milk and eggs", "we need milk" | They go on the grocery list, split and counted as with Siri |
+| "what's on the grocery list" | The number and the first five |
+| "what's for dinner", "what's for dinner on Friday" | The sentence of the Today screen, for today and the seven days after it |
+| "what chores are left", "what chores does Ann have" | Everybody's or one person's chores of today |
+| "to mark dishes as done", "to mark dishes as done for Ann" | The chore is done for that person. With several chores or people that fit, Alexa asks which or who |
+| "for a code" | The code that connects a device |
+
+**Not built:** adding, changing or deleting a chore, taking an item off the list, planning a dinner, and events. Events can go through the shared calendar (10.4).
+
+**No live relay.** The relay of 10.3 needs the iPad to answer within the eight seconds. That fails whenever the iPad is off, locked or shows another app. So the app leaves a copy, and collects later:
+
+1. While the app is on the screen, it sends the server a short copy when something in it changed: the open groceries, a sentence about dinner for eight days, the chores of eight days with who has to do them, and the names of the members.
+2. A question is answered from this copy, with what was said since then on top. The answer never waits for the iPad. When the app was not open for two hours, the answer ends with how long ago that was.
+3. "Add" and "mark as done" wait in a list. The app asks for it every 20 seconds, runs each through the command layer (section 5) and reports it as done, with the new copy, in one request.
+4. Alexa says "Added ..." only when the app has asked within the last three minutes. Otherwise it says that it was saved, and when OpenSlate will do it.
+
+A command has an id that is made from Amazon's request, and `commands.applied` knows it. So one that arrives twice, or comes again after the app ended in the middle, is done once. It waits for up to 30 days, and a chore counts for the day on which it was said.
+
+**One device per family is connected:** the one that is on most of the time. The others get the changes through Household sharing. Connecting another one ends the first.
+
+**Connecting.** Alexa says a code of six digits, and a parent types it in More, Calendars & weather, Alexa, behind the PIN. It works once, for ten minutes, and five wrong tries end it. No account at OpenSlate and no account linking of Amazon is needed. Only somebody with an Echo on that Amazon account can get a code.
+
+**The server** is the web app of this repository (`apps/web`), which the family runs itself: `/api/alexa/skill` for Amazon and `/api/alexa/device` for the app (`src/lib/alexa`), and two tables (migration 00046). It is off (503) without `ALEXA_SKILL_ID`.
+
+- Amazon's rules for a skill's own server are followed: the signature, the certificate with its chain, the age of the request and the id of the skill [32]. Everything else is refused before the database is asked.
+- The copy and what waits are encrypted with `ENCRYPTION_KEY`. The Amazon account, the token of the app and the code are only there as keyed fingerprints. Nothing that was said is logged.
+- Turning it off in the app deletes all of it. So does an erase, a restore, or joining another household, when the app reaches the server afterwards.
+
+**The app** has the address of the server from the build (`EXPO_PUBLIC_ALEXA_SERVER_URL`), as it has the one of the Kroger token server. Without it there is no request and nothing on the screens. `lib/no-cloud-code.test.ts` holds the address, the fetch and the token to one file each.
+
+**Who may do what.** The same as on the wall display: a chore can be marked as done for everybody, without a PIN, and nobody is noted as the one who marked it. The page says so before the code is typed. What an adult finds wrong can be undone in the app.
+
+**What it costs.** Prices were read on 2026-12-31.
+
+| Part | Use of one family | Included for free |
+|---|---|---|
+| Vercel, Hobby | About 130,000 requests in a month with an app that is always on | 1,000,000 requests and 4 hours of computing time [63]. Only for personal use that is not commercial |
+| Supabase, Free | Two small rows, read with each request | 500 MB. The requests keep the project from being paused [57] |
+| Amazon developer account and a skill that is not published | - | No price was found on the pages that were read. To be seen when the account is made |
+
+So the expected cost is $0 a month, as long as the web app stays within the free plans.
+
+**The acceptance criteria of #554**
+
+| Criterion | State |
+|---|---|
+| The way chosen is written down with costs and data | Yes, 10.4 and here |
+| Add a grocery item, ask for dinner, chores | Yes |
+| Add an event, ask for today's events | Through the shared calendar (10.4) |
+| A question when several things match | Yes, for chores and people |
+| Changes reach the household | Yes: the connected device writes through the same repositories as the screens, and Household sharing carries it on |
+| Off until a parent turns it on, can be disconnected | Yes |
+| The privacy policies are true | Yes, in the same pull request |
+
+**To be tried with a real Echo** (section 13): whether Alexa+ sends these sentences to a skill in development as the older Alexa does, how well free text such as "milk and eggs" is understood, and how long an answer takes after the server was idle.
 
 ## 11. Phases
 
@@ -545,7 +609,8 @@ So #554 stays open until decision 4 is made.
 | 5. Widgets and controls | Buttons and a view of today, on the same intents | #253, which reuses the command layer | #253 |
 | 6. "Where is everyone" | Privacy review first, then a decision | Nothing until the owner has approved the review | S15 |
 | Any time | The calendar bridge: a page in Settings for Alexa (built, 10.4), a help page for Google | Google and Alexa speakers read and add events of a shared calendar | S14, #554 |
-| Later | Google Home (#553), Alexa (#554), Home Assistant | See section 10 | #553, #554 |
+| Built (10.5) | Groceries, dinner and chores with Alexa, through a server of the family | "Alexa, ask family slate to add milk" | #554 |
+| Later | Google Home (#553), Home Assistant | See section 10 | #553 |
 
 ### What each device gets
 
@@ -555,7 +620,7 @@ So #554 stays open until decision 4 is made.
 | Wall iPad, 6th generation, iPadOS 17 | All phrases, not tried yet. Whether Siri answers during a Guided Access session was not found and must be tried | Change and delete with fixed phrases. No Siri AI on this device | The same phrase |
 | HomePod | Planned: groceries and adding events. The one try failed (5.7). Reading the calendar only by setting while the device it uses is locked | No change and no delete while that device is locked. Natural sentences on HomePod mini 2: not found for apps of others | Only by setting |
 | Shortcuts app | All actions as building blocks | More actions | The action |
-| Google and Alexa speakers | The calendar bridge (S14, 10.4) | - | - |
+| Google and Alexa speakers | The calendar bridge (S14, 10.4). Alexa also: groceries, dinner and chores (10.5) | - | - |
 
 ## 12. The issues, ready to paste
 
@@ -874,7 +939,7 @@ On an iPhone with iOS 27 these steps make sense only when the phrases work (sect
 7. Ask a HomePod both questions while your iPhone is locked, with the setting off and then on. Also add an event there, and answer "Yes".
 8. Say "Add an event in OpenSlate" with the iPhone locked. It is read back and added after "Yes", also with the setting off.
 
-**For Alexa (#554, section 10.4)**
+**For events with Alexa (#554, section 10.4)**
 
 1. Add the Google, iCloud or Outlook account of the family to the Settings app of each device, if it is not there.
 2. In OpenSlate: Settings, Calendars & weather, Alexa. Choose the calendar. Do this on the wall iPad and on each iPhone.
@@ -883,6 +948,28 @@ On an iPhone with iOS 27 these steps make sense only when the phrases work (sect
 5. Say "Alexa, add test to my calendar for tomorrow at 4 PM". Open OpenSlate on the wall iPad. The event is there. Write down how long it took.
 6. Say "Alexa, delete test". Write down whether Alexa asks first. Then do the same with two events of that name on different days.
 7. To stop, choose OpenSlate in step 2 and remove the account in the Alexa app.
+
+**For groceries, dinner and chores with Alexa (#554, section 10.5)**
+
+These steps are the owner's alone: accounts, terms and settings of the server. The expected cost is $0 a month.
+
+1. **Merge the pull request.** Vercel then puts the new version of the web app online by itself. Nothing is active yet.
+2. **Supabase.** Open the SQL editor of the project, paste `supabase/migrations/00046_alexa.sql` and run it.
+3. **Amazon developer account.** Sign in at https://developer.amazon.com with **the same Amazon account as the Echos**, and accept the terms if they are new. A skill in development works only on Echos of that account.
+4. **The skill.** In the Alexa developer console choose Create Skill. Name: Family Slate. Language: English (US), or the language that the Echos are set to if it is another English one. Then the model "Custom", the hosting "Provision your own", and the template "Start from Scratch".
+5. **What it understands.** In the skill open Interaction Model, JSON Editor. Replace everything with `apps/web/alexa/interaction-model.en-US.json`, save, and build the model.
+6. **Where it goes.** Open Endpoint, choose HTTPS, and enter `https://YOUR-APP.vercel.app/api/alexa/skill` as the default region. For the certificate choose the entry about a sub-domain with a wildcard certificate. For a domain of your own choose the one about a trusted certificate authority. Save, and copy the skill id (`amzn1.ask.skill...`) from the same page.
+7. **Vercel.** In the settings of the project, under Environment Variables, add `ALEXA_SKILL_ID` with that id, for Production only. `ENCRYPTION_KEY` has to be there already. Redeploy the last production deployment.
+8. **Allow testing.** In the console open Test and choose Development. Type "ask family slate for a code". A code comes back. If not, look at the answer in JSON on that page, and at the logs of the project in Vercel, where only the reason is written.
+9. **The app.** Add the line `EXPO_PUBLIC_ALEXA_SERVER_URL=https://YOUR-APP.vercel.app` to `apps/mobile/.env` on the Mac, once, and install the new build on the iPad on the wall. The other devices need the build only for the pages, not for Alexa.
+10. **Connect.** Say to an Echo "Alexa, ask family slate for a code". On the iPad open More, Calendars & weather, Alexa, type the code and tap Connect Alexa.
+11. **Try it**, with OpenSlate open on the iPad: "Alexa, ask family slate to add milk and eggs" (on the list within half a minute), "what's on the grocery list", "what's for dinner tomorrow", "what chores are left", "to mark ... as done". Look at the chore and the stars.
+12. **Try it with the iPad off:** wait five minutes, add something, and hear that it was saved. Turn the iPad on: it is on the list, once.
+13. **Shorter sentences.** In the Alexa app a routine can turn a sentence of your own, such as "what's for dinner", into "ask family slate what's for dinner" (a custom action).
+
+If an Echo says that it does not know family slate: check that it is on the same Amazon account and that its language is the one of the skill. In the Alexa app, the skill is under your own skills, in the part for development, where it can be enabled.
+
+To stop, tap Turn off Alexa on that page. To remove everything, delete the skill in the console and `ALEXA_SKILL_ID` in Vercel.
 
 **For the bridge with Google:** add the Google account in the iOS settings, turn the calendar on in OpenSlate, choose it as the default calendar in Google Home.
 
@@ -905,7 +992,7 @@ The recommended answer is used unless the owner says otherwise.
 1. **May Siri say your calendar and dinner out loud when the phone is locked, also on a HomePod?** Built as recommended (S7, section 5.6): no, not by default. Anybody nearby could ask. You can turn it on for each device. Groceries always work.
 2. **May OpenSlate send a spoken item to your other devices right away, although the app is closed?** Decided: yes (S6, section 5.5). Otherwise the wall iPad shows it only after you have opened OpenSlate on the phone. It is one short contact with your own iCloud after each spoken change. The privacy policy says so.
 3. **May the names of your lists and events be put into the search of the iPhone, so that the new Siri finds "the dentist" by itself?** Recommended: yes for list names, and for events only if you turn it on. The names stay on the device, but they can then also appear in the search of the phone. Still open: the trial for groceries is built without it (5.8).
-4. **Shall OpenSlate get a small server of ours, so that Alexa can also add groceries and say what is for dinner?** (#554) Recommended: no, or not yet. The shared calendar works for events without it. With a server, the requests of the families that turn it on pass through our server and Amazon in plain text, the wall iPad must be on, and somebody has to run it (10.3, 10.4). "Yes, for our family only" is a smaller step: a private skill that is never published, on your own Amazon account.
+4. **Shall OpenSlate get a small server, so that Alexa can also add groceries and say what is for dinner?** (#554) Decided on 2026-12-31: yes, for groceries, dinner and chores. Each family that wants it runs the server itself, with a skill of its own that is never published (10.5).
 
 ## 16. Sources
 
@@ -975,8 +1062,11 @@ All read on 2026-12-29, unless noted.
 | 60 | Apple, the reminders domain and its schema for a new reminder: https://developer.apple.com/documentation/appintents/app-schema-domain-reminders , https://developer.apple.com/documentation/appintents/appschema/remindersintent/createreminder |
 | 61 | Xcode 27.1 (27A9275) and 27.2 (27B52) on our Mac: the interface file of AppIntents, the schema definitions in `AppIntentSchemas.framework`, and the errors of `appintentsmetadataprocessor` for an incomplete intent |
 | 62 | Apple Developer Forums, lists that name the reports of two developers; the answers could not be read: https://developer.apple.com/forums/tags/siri-and-voice?page=3 , https://developer.apple.com/forums/tags/app-intents?page=4 |
+| 63 | Vercel, fair use guidelines with the amounts of the Hobby plan: https://vercel.com/docs/limits/fair-use-guidelines |
+| 64 | Amazon, slot types (AMAZON.SearchQuery and its rules): https://developer.amazon.com/en-GB/docs/alexa/custom-skills/slot-type-reference.html |
+| 65 | Amazon, choose the invocation name for a custom skill: https://developer.amazon.com/en-GB/docs/alexa/custom-skills/choose-the-invocation-name-for-a-custom-skill.html |
 
-Sources 38 to 50 were read on 2026-12-30, 51 to 58 on 2026-12-31, and 59 to 62 on 2027-01-01. The page of source 12 could not be opened again on that day; a stored copy of 2026-10-22 has Preferences between Settings and Calendar. The other steps in the Alexa app are from another site and not from Amazon: https://calendarbridge.com/blog/how-to-sync-calendars-with-amazon-alexa/ (updated 2026-07-24).
+Sources 38 to 50 were read on 2026-12-30, 51 to 58 and 63 to 65 on 2026-12-31, and 59 to 62 on 2027-01-01. The page of source 12 could not be opened again on that day; a stored copy of 2026-10-22 has Preferences between Settings and Calendar. The other steps in the Alexa app are from another site and not from Amazon: https://calendarbridge.com/blog/how-to-sync-calendars-with-amazon-alexa/ (updated 2026-07-24).
 
 ### Not found, or not certain
 
@@ -993,6 +1083,7 @@ Sources 38 to 50 were read on 2026-12-30, 51 to 58 on 2026-12-31, and 59 to 62 o
 | Does Siri AI use our `createReminder` for a sentence with "OpenSlate" in it, and does it say the sentence of an error? | Owner test (section 13) |
 | Do the phrases work on the wall iPad with iPadOS 17? | Not tried |
 | Can events be changed by voice on Google speakers? | Google's pages disagree ([10] and [30]) |
+| Does Alexa+ send the sentences of a skill in development in the same way as the older Alexa? | Not found. Owner test (section 13) |
 | Are Alexa+ add-ons open to everybody? | No. A private preview with an approval by Amazon [52][53] |
 | Does Alexa ask before it deletes an event, and which one is meant when two match? | Not found. Owner test (section 13) |
 | How soon does an event from Alexa show in OpenSlate? | Not found. It depends on how often iOS fetches the account. Owner test |

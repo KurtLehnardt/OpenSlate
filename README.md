@@ -349,6 +349,7 @@ Optional features. Leave these out and the matching feature is simply off or use
 | `MICROSOFT_CLIENT_ID`, `MICROSOFT_CLIENT_SECRET` | Server | Outlook calendar sync | Microsoft Entra app registration |
 | `KROGER_CLIENT_ID`, `KROGER_CLIENT_SECRET` | Server | Kroger grocery connection | Kroger developer portal |
 | `KROGER_BROKER_CLIENT_ID`, `KROGER_BROKER_CLIENT_SECRET` | Server, Production only | The iPad app's Sign in with Kroger token server. Must be a separate Kroger app from the one above. Without them the route answers 503. | Kroger developer portal; see `docs/specs/kroger-token-broker.md` |
+| `ALEXA_SKILL_ID` | Server, Production only | Groceries, dinner and chores with Alexa for the iPad app. Needs migration `00046` and `ENCRYPTION_KEY`. Without it both routes under `/api/alexa` answer 503. | Your own skill in the Alexa developer console; all steps are in `docs/specs/smart-home.md`, section 13 |
 | `IMPORT_WEBHOOK_SECRET` | Server | The inbound email import webhook | Make one: `openssl rand -hex 32` |
 | `NEXT_PUBLIC_VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | Public (first), server (other two) | Web push notifications. `VAPID_SUBJECT` is a `mailto:` address or a site URL. | `npx web-push generate-vapid-keys` |
 | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` | Server | Paid plans. Without the webhook secret the Stripe webhook answers 500 and does nothing. | Stripe dashboard |

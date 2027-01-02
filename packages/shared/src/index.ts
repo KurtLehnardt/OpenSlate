@@ -28,3 +28,10 @@ export * from './recipe-import'
 // Ingredient parser, normaliser and unit conversion (meal planning, pantry, grocery)
 export * from './ingredients'
 export * from './meal-planner'
+
+// How things on a list are said and split, for the voice commands of the app and the Alexa skill
+export * from './spoken/names'
+export * from './spoken/split'
+
+// What the app and the server for Alexa say to each other
+export * from './alexa/contract'

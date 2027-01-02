@@ -9,6 +9,7 @@
  */
 import type { Ionicons } from '@expo/vector-icons'
 import type { ComponentProps } from 'react'
+import { ALEXA_SERVER_URL } from '../alexa/server'
 
 /** Settings screens that can be embedded in the More detail pane at expanded width. */
 export type DetailKey = 'profile' | 'household' | 'notifications'
@@ -67,7 +68,11 @@ export const SETTINGS_CATEGORIES: readonly SettingsCategory[] = [
         subtitle: 'Subscribe to school, team and Google calendars',
         route: '/settings/calendar-subscriptions',
       },
-      { label: 'Alexa', subtitle: 'Hear and add events through a shared calendar', route: '/settings/alexa' },
+      {
+        label: 'Alexa',
+        subtitle: ALEXA_SERVER_URL ? 'Groceries, dinner and chores by voice, and a shared calendar' : 'Hear and add events through a shared calendar',
+        route: '/settings/alexa',
+      },
       {
         label: 'Notifications',
         subtitle: 'Reminders, digest, quiet hours',

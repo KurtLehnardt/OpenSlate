@@ -17,7 +17,7 @@ import { resolveMealPlanSettings } from '../meal-plan/settings'
 import { readText } from './envelope'
 import type { Handler } from './handler'
 import { addedSentence, listSentence, SAY } from './sentences'
-import { splitItems } from './split'
+import { splitItems } from '@skylite/shared'
 
 const MAX_SAID_CHARS = 2000
 const MAX_ITEMS = 50
@@ -27,6 +27,14 @@ async function groceryList(repos: Repos, household: HouseholdRecord): Promise<Li
   const lists = await repos.lists.list(household.id)
   const id = resolveTargetListId(resolveMealPlanSettings(household.settings).listId, lists)
   return lists.find((l) => l.id === id) ?? null
+}
+
+/** What is not checked off, in the order of the screen. Also what Alexa is told (lib/alexa/snapshot.ts). null without a list. */
+export async function openGroceries(repos: Repos, household: HouseholdRecord): Promise<{ name: string; open: string[] } | null> {
+  const list = await groceryList(repos, household)
+  if (!list) return null
+  const items = itemsInOrder(await repos.listSections.list(list.id), await repos.listItems.list(list.id))
+  return { name: list.name, open: items.filter((i) => !i.checked).map((i) => i.text) }
 }
 
 export const groceryAdd: Handler<string[], ListRecord | null> = {
@@ -61,12 +69,7 @@ export const groceryRead: Handler<null, { name: string; open: string[] } | null>
   adds: false,
   understand: () => ({ ok: true, wanted: null }),
 
-  async find(repos, household) {
-    const list = await groceryList(repos, household)
-    if (!list) return null
-    const items = itemsInOrder(await repos.listSections.list(list.id), await repos.listItems.list(list.id))
-    return { name: list.name, open: items.filter((i) => !i.checked).map((i) => i.text) }
-  },
+  find: openGroceries,
 
   decide: (_wanted, found) => ({
     outcome: { kind: 'answer', sentence: found ? listSentence(found.open, found.name) : SAY.noList },

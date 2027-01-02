@@ -1,0 +1,225 @@
+{
+  "interactionModel": {
+    "languageModel": {
+      "invocationName": "family slate",
+      "intents": [
+        {
+          "name": "AddGroceriesIntent",
+          "slots": [
+            {
+              "name": "items",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "add {items}",
+            "add {items} to the grocery list",
+            "add {items} to our grocery list",
+            "add {items} to my grocery list",
+            "add {items} to groceries",
+            "add {items} to the shopping list",
+            "add {items} to the list",
+            "put {items} on the grocery list",
+            "put {items} on our grocery list",
+            "put {items} on my grocery list",
+            "put {items} on the shopping list",
+            "put {items} on the list",
+            "we need {items}",
+            "we need to buy {items}",
+            "we need to get {items}",
+            "we are out of {items}",
+            "we're out of {items}",
+            "buy {items}"
+          ]
+        },
+        {
+          "name": "GroceriesIntent",
+          "slots": [],
+          "samples": [
+            "what's on the grocery list",
+            "what's on our grocery list",
+            "what's on my grocery list",
+            "what's on the shopping list",
+            "what is on the grocery list",
+            "what is on our grocery list",
+            "what is on my grocery list",
+            "what is on the shopping list",
+            "read the grocery list",
+            "read our grocery list",
+            "read my grocery list",
+            "read the shopping list",
+            "read me the grocery list",
+            "read me our grocery list",
+            "read me my grocery list",
+            "read me the shopping list",
+            "the grocery list",
+            "for the grocery list",
+            "groceries",
+            "what groceries do we need",
+            "what do we need",
+            "what do we need to buy",
+            "what do we need from the store",
+            "what do we have to buy"
+          ]
+        },
+        {
+          "name": "DinnerIntent",
+          "slots": [
+            {
+              "name": "day",
+              "type": "AMAZON.DATE"
+            }
+          ],
+          "samples": [
+            "what's for dinner",
+            "what is for dinner",
+            "what's for dinner tonight",
+            "what is for dinner tonight",
+            "what's for dinner {day}",
+            "what is for dinner {day}",
+            "what's for dinner on {day}",
+            "what is for dinner on {day}",
+            "what are we having for dinner",
+            "what are we having for dinner {day}",
+            "what are we having for dinner on {day}",
+            "what are we eating {day}",
+            "what are we eating on {day}",
+            "what's dinner {day}",
+            "dinner",
+            "dinner {day}"
+          ]
+        },
+        {
+          "name": "ChoresIntent",
+          "slots": [
+            {
+              "name": "who",
+              "type": "AMAZON.FirstName"
+            }
+          ],
+          "samples": [
+            "what chores are left",
+            "what chores are left today",
+            "what chores are left for {who}",
+            "what chores does {who} have",
+            "what chores does {who} have left",
+            "what chores does {who} have today",
+            "what does {who} have to do",
+            "what does {who} still have to do",
+            "what does {who} need to do",
+            "what are {who}'s chores",
+            "{who}'s chores",
+            "read {who}'s chores",
+            "what are the chores",
+            "what are the chores today",
+            "what chores do we have",
+            "what chores do we have today",
+            "what is left to do",
+            "what's left to do",
+            "read the chores",
+            "the chores",
+            "chores",
+            "is {who} done with the chores",
+            "are the chores done"
+          ]
+        },
+        {
+          "name": "ChoreDoneIntent",
+          "slots": [
+            {
+              "name": "chore",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "mark {chore}",
+            "mark {chore} done",
+            "mark {chore} as done",
+            "mark {chore} complete",
+            "mark {chore} as complete",
+            "mark {chore} as finished",
+            "check off {chore}",
+            "check {chore} off",
+            "complete {chore}",
+            "finish {chore}",
+            "i did {chore}",
+            "i finished {chore}",
+            "we did {chore}",
+            "we finished {chore}",
+            "{chore} is done",
+            "{chore} are done",
+            "{chore} is finished"
+          ]
+        },
+        {
+          "name": "WhoIntent",
+          "slots": [
+            {
+              "name": "who",
+              "type": "AMAZON.FirstName"
+            }
+          ],
+          "samples": [
+            "{who}",
+            "it was {who}",
+            "{who} did",
+            "{who} did it",
+            "for {who}"
+          ]
+        },
+        {
+          "name": "NumberIntent",
+          "slots": [
+            {
+              "name": "number",
+              "type": "AMAZON.NUMBER"
+            }
+          ],
+          "samples": [
+            "{number}",
+            "number {number}",
+            "the number {number}"
+          ]
+        },
+        {
+          "name": "ConnectIntent",
+          "slots": [],
+          "samples": [
+            "connect",
+            "connect a device",
+            "connect a new device",
+            "connect the app",
+            "connect another device",
+            "give me a code",
+            "give me a new code",
+            "a code",
+            "for a code",
+            "for a new code",
+            "i need a code"
+          ]
+        },
+        {
+          "name": "AMAZON.HelpIntent",
+          "samples": []
+        },
+        {
+          "name": "AMAZON.CancelIntent",
+          "samples": []
+        },
+        {
+          "name": "AMAZON.StopIntent",
+          "samples": []
+        },
+        {
+          "name": "AMAZON.FallbackIntent",
+          "samples": []
+        },
+        {
+          "name": "AMAZON.NavigateHomeIntent",
+          "samples": []
+        }
+      ],
+      "types": []
+    }
+  }
+}

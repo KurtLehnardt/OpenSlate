@@ -9,7 +9,7 @@
 export const COMMAND_VERSION = 1
 
 /** Every command there is. A new one also needs a handler (./run.ts). */
-export const COMMAND_KINDS = ['grocery.add', 'grocery.read', 'event.add', 'agenda.read', 'dinner.read'] as const
+export const COMMAND_KINDS = ['grocery.add', 'grocery.read', 'event.add', 'agenda.read', 'dinner.read', 'chore.done'] as const
 export type CommandKind = (typeof COMMAND_KINDS)[number]
 
 /** The `token` of the `confirm` that a person said yes to. Without it, or with another one, the command asks. */
@@ -32,9 +32,11 @@ export type Command =
   /** What is on today, and what is for dinner today: the day of the household when it was asked. */
   | { kind: 'agenda.read' }
   | { kind: 'dinner.read' }
+  /** The ids of the chore and of the person who did it, on the household's day when it was said. Alexa finds both by name (10.5). */
+  | { kind: 'chore.done'; chore: string; member: string }
 
 /** Where a command comes from. */
-export const COMMAND_SOURCES = ['siri', 'shortcuts', 'widget', 'app'] as const
+export const COMMAND_SOURCES = ['siri', 'shortcuts', 'widget', 'app', 'alexa'] as const
 export type CommandSource = (typeof COMMAND_SOURCES)[number]
 
 /** What the native side sends, as an object or as its JSON text. Nothing in it is trusted (./envelope.ts). */

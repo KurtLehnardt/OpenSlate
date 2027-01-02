@@ -48,6 +48,7 @@ database, and every file from `00014` onward is written to be re-runnable.
 | `00043_notifications_cadence.sql` | **Disk I/O.** `skylite-notifications` every 5 minutes instead of every minute; the route opens each reminder window 6 minutes early, so no reminder is late or skipped. Re-run after any re-run of `00039` |
 | `00044_walmart_token_columns.sql` | **Security.** Revokes SELECT on `walmart_connections.oauth_token` and `oauth_refresh_token` from `anon`/`authenticated` with 00037's REVOKE-then-GRANT pattern; no client read them |
 | `00045_recipes_source_url.sql` | `recipes.source_url` (nullable, http(s) only, at most 2048 characters) for the web link import (#154). Matches the iPad's local schema v6 |
+| `00046_alexa.sql` | `alexa_links` and `alexa_commands` for the Alexa skill (#554): what the iPad left for Alexa, and what was said to Alexa, both encrypted by the server. Service role only: RLS on, no policy, no grant to `anon` or `authenticated` |
 
 ## Chain repair — `00014_walmart_rebrand.sql`
 

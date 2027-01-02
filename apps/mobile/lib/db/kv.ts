@@ -83,6 +83,11 @@ export const SECURE_KEYS = {
   aiKeyOpenai: 'openslate.ai_key_openai',
   /** The same for an AI service at an address of the family's own: JSON { origin, key }. It is used for that origin only. */
   aiKeyCompatible: 'openslate.ai_key_compatible',
+  /**
+   * The connection to the family's own server for Alexa: JSON { token, household } (lib/alexa/token.ts). Keychain-only, this
+   * device only, so it is in no backup file and no sync, and is wiped by erase and restore.
+   */
+  alexaConnection: 'openslate.alexa_connection',
 } as const
 
 /**
@@ -106,7 +111,7 @@ export const AI_SECURE_KEYS = [SECURE_KEYS.aiKeyAnthropic, SECURE_KEYS.aiKeyOpen
 export const AI_KEY_MARKS = [KV_KEYS.aiKeySavedAnthropic, KV_KEYS.aiKeySavedOpenai, KV_KEYS.aiKeySavedCompatible] as const
 
 /** The entries that say nothing about an earlier install when the household is already in use. */
-const USER_SECURE_KEYS: readonly string[] = [...KROGER_SECURE_KEYS, ...AI_SECURE_KEYS]
+const USER_SECURE_KEYS: readonly string[] = [...KROGER_SECURE_KEYS, ...AI_SECURE_KEYS, SECURE_KEYS.alexaConnection]
 
 export type SecureKey = (typeof SECURE_KEYS)[keyof typeof SECURE_KEYS]
 

@@ -34,7 +34,7 @@ describe('R18 privacy documents cover the weather feature', () => {
   })
 
   it('names every automatic refresh (calendar subscriptions, weather, household sharing) in the short version and the network list', () => {
-    expect(policy).toMatch(/with three exceptions: a calendar you subscribe to and, if you turn on Weather, the weather forecast/)
+    expect(policy).toMatch(/with four exceptions: a calendar you subscribe to and, if you turn on Weather, the weather forecast/)
     expect(policy).toMatch(/if you turn on Household sharing \(item 9\), the household is kept in step with your iCloud while the app is open/)
     expect(policy).not.toMatch(/with (?:one|two) exceptions?/)
     expect(policy).toMatch(
@@ -42,10 +42,11 @@ describe('R18 privacy documents cover the weather feature', () => {
     )
   })
 
-  it('numbers the network list 1 to 10 once each, and the checklist points at the right items', () => {
+  it('numbers the network list 1 to 11 once each, and the checklist points at the right items', () => {
     const list = policy.slice(policy.indexOf('### What the app sends over the network'), policy.indexOf('That is the complete list.'))
     const nums = [...list.matchAll(/^(\d+)\. \*\*/gm)].map((m) => Number(m[1]))
-    expect(nums).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
+    expect(nums).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
+    expect(list).toMatch(/^11\. \*\*Groceries, dinner and chores with Alexa/m)
     expect(list).toMatch(/^10\. \*\*AI with your own key/m)
     expect(list).toMatch(/^9\. \*\*Household sharing/m)
     expect(list).toMatch(/^6\. \*\*Subscribe to a calendar/m)

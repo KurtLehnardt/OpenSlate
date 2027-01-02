@@ -12,6 +12,7 @@ import { useIcsAutoRefresh } from '../hooks/useIcsAutoRefresh'
 import { useWeatherAutoRefresh } from '../hooks/useWeather'
 import { useLocalInvalidation } from '../hooks/useLocalInvalidation'
 import { useNotificationScheduler } from '../hooks/useNotificationScheduler'
+import { useAlexa } from '../hooks/useAlexa'
 import { useSharedItems } from '../hooks/useSharedItems'
 import { useWidgetSnapshot } from '../hooks/useWidgetSnapshot'
 import { usePinLifecycle } from '../hooks/usePinLifecycle'
@@ -132,6 +133,10 @@ function RootLayoutInner() {
   // Keep the file of the Home Screen widgets in step with the household. Only in a build made with OPENSLATE_WIDGETS=1;
   // in any other build this does nothing at all.
   useWidgetSnapshot()
+
+  // Groceries, dinner and chores with Alexa (issue #554): only in a build with a server for it, and only once a parent
+  // connected it. Otherwise nothing is sent.
+  useAlexa()
 
   // Open what was shared to OpenSlate from another app in its import screen. Only in a build made with OPENSLATE_SHARE=1;
   // in any other build this does nothing at all, and the notice is always null.

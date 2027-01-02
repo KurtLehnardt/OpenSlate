@@ -5,6 +5,64 @@ export type Json = string | number | boolean | null | { [key: string]: Json | un
 export interface Database {
   public: {
     Tables: {
+      /** Migration 00046. Service role only: no policy lets a browser read them. */
+      alexa_links: {
+        Row: {
+          id: string
+          user_hash: string
+          token_hash: string | null
+          code_hash: string | null
+          code_expires_at: string | null
+          code_tries: number
+          snapshot: string | null
+          seen_at: string | null
+          created_at: string
+        }
+        Insert: {
+          id?: string
+          user_hash: string
+          token_hash?: string | null
+          code_hash?: string | null
+          code_expires_at?: string | null
+          code_tries?: number
+          snapshot?: string | null
+          seen_at?: string | null
+          created_at?: string
+        }
+        Update: {
+          id?: string
+          user_hash?: string
+          token_hash?: string | null
+          code_hash?: string | null
+          code_expires_at?: string | null
+          code_tries?: number
+          snapshot?: string | null
+          seen_at?: string | null
+          created_at?: string
+        }
+        Relationships: []
+      }
+      alexa_commands: {
+        Row: {
+          id: string
+          link_id: string
+          body: string
+          said_at: string
+        }
+        Insert: {
+          id: string
+          link_id: string
+          body: string
+          said_at: string
+        }
+        Update: {
+          id?: string
+          link_id?: string
+          body?: string
+          said_at?: string
+        }
+        Relationships: []
+      }
       google_drive_connections: {
         Row: {
           id: string

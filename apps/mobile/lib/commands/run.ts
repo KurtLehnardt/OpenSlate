@@ -20,6 +20,7 @@ import { logInfo, logWarn } from '../logger'
 import { generateId } from '../utils'
 import { agendaRead } from './agenda'
 import { isTooOld, noteApplied, noteAppliedOutside, noteStarted, wasApplied, wasStarted } from './applied'
+import { choreDone } from './chores'
 import { confirmationToken } from './confirm'
 import { dinnerRead } from './dinner'
 import { readEnvelope, type ReadEnvelope } from './envelope'
@@ -38,6 +39,7 @@ const HANDLERS: Readonly<Record<CommandKind, Handler<any, any, any>>> = {
   'event.add': eventAdd,
   'agenda.read': agendaRead,
   'dinner.read': dinnerRead,
+  'chore.done': choreDone,
 }
 
 /**

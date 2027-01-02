@@ -33,6 +33,7 @@ vi.mock('../../theme', () => ({
   useAppTheme: () => ({ colors: new Proxy({}, { get: (_t, k) => String(k) }), accent: 'accent' }),
 }))
 vi.mock('../ui/Text', async () => ({ Text: (await import('../testing/rn-dom-mock')).reactNativeMock.Text }))
+vi.mock('../alexa/alexaRuntime', () => ({ alexaSync: null }))
 vi.mock('../layout/ScreenContainer', () => ({ useContentStyle: () => ({}) }))
 vi.mock('../../contexts/HouseholdContext', () => ({ useHousehold: () => ({ members: [{ id: 'm1' }] }) }))
 vi.mock('../../hooks/useAdminGate', () => ({ useAdminGate: () => ({ allowed: state.allowed }) }))
