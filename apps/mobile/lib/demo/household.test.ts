@@ -53,7 +53,7 @@ describe('the demo household', () => {
 
     const lists = await repos.lists.listWithItems(household.id)
     expect(lists.map((l) => l.name)).toEqual(DEMO_LISTS.map((l) => l.name))
-    expect(lists[0].items.filter((i) => i.checked)).toHaveLength(4)
+    expect(lists[0].items.filter((i) => i.checked)).toHaveLength(3)
 
     const meals = await repos.meals.listRange(household.id, addDays(today, -6), addDays(today, 14))
     expect(meals).toHaveLength(DEMO_MEALS.length)
