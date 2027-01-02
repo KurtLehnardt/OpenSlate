@@ -1,8 +1,11 @@
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+
+const { ACTIVATION_RULE } = createRequire(import.meta.url)('./app.plugin.js') as { ACTIVATION_RULE: string }
 
 /**
  * Runs what the Share extension and the app do with the shared folder (docs/specs/share-extension.md, sections 2 and 3)
@@ -41,7 +44,7 @@ describe.skipIf(!mac)(mac ? 'the shared folder, on this Mac' : 'the shared folde
       const bin = join(dir, 'share')
       const sources = ['ios/SharedItems.swift', 'target/ShareInput.swift', 'target/SharedPicture.swift', 'checks/Main.swift'].map(path)
       execFileSync('xcrun', ['swiftc', '-parse-as-library', '-module-cache-path', join(dir, 'cache'), '-o', bin, ...sources], { stdio: 'pipe' })
-      return execFileSync(bin, [join(dir, 'work')], { encoding: 'utf8', timeout: 90_000 }).trim().split('\n')
+      return execFileSync(bin, [join(dir, 'work'), ACTIVATION_RULE], { encoding: 'utf8', timeout: 90_000 }).trim().split('\n')
     })
     expect(lines.filter((line) => !line.startsWith('ok '))).toEqual([])
     // Every check ran: one that is never reached would otherwise pass.

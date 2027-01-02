@@ -23,7 +23,7 @@ interface Config {
   extra?: { eas?: { build?: { experimental?: { ios?: { appExtensions?: unknown[] } } } } }
 }
 type Plugin = (config: Config, props?: { enabled?: boolean }) => Config
-const share = require('./app.plugin.js') as Plugin & { checkShareTarget(project: Project, projectName: string): void }
+const share = require('./app.plugin.js') as Plugin & { ACTIVATION_RULE: string; checkShareTarget(project: Project, projectName: string): void }
 const widgets = require('../openslate-widgets/app.plugin.js') as Plugin & { checkWidgetTarget(project: Project, projectName: string): void }
 const { compileModsAsync } = require('expo/config-plugins') as { compileModsAsync(config: Config, props: { projectRoot: string; platforms: string[] }): Promise<Config> }
 const xcode = require('xcode') as { project(file: string): { parseSync(): Project } }
@@ -143,12 +143,11 @@ describe('the share plugin with the flag', () => {
     expect(text(info, 'NSExtensionPointIdentifier')).toBe('com.apple.share-services')
     expect(text(info, 'NSExtensionPrincipalClass')).toBe('$(PRODUCT_MODULE_NAME).ShareViewController')
     expect(readFileSync(join(import.meta.dirname, 'target/ShareViewController.swift'), 'utf8')).toContain('final class ShareViewController: UIViewController')
-    const rule = info.split('<key>NSExtensionActivationRule</key>')[1].split('</dict>')[0]
-    expect(rule.replace(/\s+/g, '')).toBe(
-      '<dict><key>NSExtensionActivationDictionaryVersion</key><integer>2</integer>' +
-        '<key>NSExtensionActivationSupportsWebURLWithMaxCount</key><integer>1</integer>' +
-        '<key>NSExtensionActivationSupportsText</key><true/>' +
-        '<key>NSExtensionActivationSupportsImageWithMaxCount</key><integer>20</integer>'
+    // What the rule does is tried in checks/Main.swift. Here: it is in the file, whole, and names these kinds only.
+    const rule = text(info, 'NSExtensionActivationRule')!.replaceAll('&quot;', '"').replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&amp;', '&')
+    expect(rule).toBe(share.ACTIVATION_RULE)
+    expect([...new Set(rule.match(/"[^"]+"/g))].sort()).toEqual(
+      ['com.adobe.pdf', 'com.apple.active-webpage', 'com.apple.ical.ics', 'public.file-url', 'public.image', 'public.plain-text', 'public.rtf', 'public.url'].map((type) => `"${type}"`)
     )
     expect(info).not.toContain('TRUEPREDICATE')
     expect([text(info, 'CFBundleDisplayName'), text(info, 'CFBundleShortVersionString'), text(info, 'CFBundleVersion')]).toEqual(['OpenSlate', '1.2.3', '700'])

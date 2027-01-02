@@ -5,7 +5,8 @@ import UniformTypeIdentifiers
   import UIKit
 #endif
 
-/// Turns what another app shares into one item for OpenSlate: one web address, or one text, or pictures.
+/// Turns what another app shares into one item for OpenSlate: one web address, or one PDF or calendar file, or one text, or
+/// pictures.
 ///
 /// Everything comes from outside. Kind, size and number are checked before anything is read whole.
 enum ShareInput {
@@ -15,21 +16,37 @@ enum ShareInput {
   static let maxLink = 2048
   /// MAX_PHOTO_PAGES in lib/recipe-import/photo-pages.ts.
   static let maxPictures = 6
-  /// A text with fewer lines beside pictures is their caption.
+  /// A text with fewer lines beside pictures or a file is their caption.
   static let linesOfText = 3
+  /// MAX_PDF_BYTES in lib/event-import/pdf.ts, and not more than SharedItems.maxFile.
+  static let maxPdf = 20 * 1024 * 1024
+  /// FEED_MAX_BYTES in lib/external-calendar/ics/fetch-feed.ts.
+  static let maxCalendar = 5 * 1024 * 1024
+
+  /// A file that is saved as it is. Nothing here looks into it.
+  enum Document {
+    case pdf, calendar
+
+    var type: UTType { self == .pdf ? .pdf : UTType("com.apple.ical.ics") ?? .calendarEvent }
+    var mime: String { self == .pdf ? "application/pdf" : "text/calendar" }
+    var most: Int { self == .pdf ? maxPdf : maxCalendar }
+  }
 
   /// What the person is told. One short sentence each.
   enum Problem: Error, CaseIterable {
-    case unsupported, tooManyPictures, longText, longLink, largePicture, unreadablePicture, full, failed
+    case unsupported, tooManyPictures, tooManyFiles, longText, longLink, largePicture, largeFile, unreadablePicture, unreadableFile, full, failed
 
     var words: String {
       switch self {
-      case .unsupported: return "OpenSlate can take a web link, text or pictures."
+      case .unsupported: return "OpenSlate takes web links, text, pictures, PDFs and calendar files."
       case .tooManyPictures: return "OpenSlate can take up to \(ShareInput.maxPictures) pictures at a time."
+      case .tooManyFiles: return "OpenSlate can take one file at a time."
       case .longText: return "This text is too long for OpenSlate."
       case .longLink: return "This link is too long for OpenSlate."
       case .largePicture: return "This picture is too large for OpenSlate."
+      case .largeFile: return "This file is too large for OpenSlate."
       case .unreadablePicture: return "OpenSlate cannot read this picture."
+      case .unreadableFile: return "OpenSlate cannot read this file."
       case .full: return "Open OpenSlate first. What you shared before is still waiting there."
       case .failed: return "This could not be saved. Please try again."
       }
@@ -38,18 +55,37 @@ enum ShareInput {
 
   /// Saves one item, or throws the Problem. `texts`: what the other app wrote beside the attachments.
   static func save(_ providers: [NSItemProvider], texts: [String], to items: SharedItems) async throws {
+    let documents = providers.compactMap { provider in document(provider).map { (provider, $0) } }
     var longLink = false
     for provider in providers where has(provider, .url) && !has(provider, .fileURL) {
       guard let link = await link(provider) else { continue }
+      // A browser that shows a PDF can hand over its address and the file. Only the file can be read.
+      if URL(string: link)?.pathExtension.lowercased() == "pdf", documents.contains(where: { $0.1 == .pdf }) { continue }
       if link.utf8.count <= maxLink { return try await add(to: items) { _ in [.link(link)] } }
       longLink = true
     }
     if longLink { throw Problem.longLink }
 
-    let pictures = providers.filter { has($0, .image) }
-    let text = try await text(providers, texts)
+    // One of these can offer itself as a text or a picture too. It is the file then.
+    let others = providers.filter { document($0) == nil }
+    let pictures = others.filter { has($0, .image) }
+    let text = try await text(others, texts)
     let lines = text.split(whereSeparator: \.isNewline).filter { !$0.allSatisfy(\.isWhitespace) }.count
-    if lines > 0, pictures.isEmpty || lines >= linesOfText { return try await add(to: items) { _ in [.text(text)] } }
+
+    if let (provider, kind) = documents.first {
+      guard documents.count == 1, pictures.isEmpty, !others.contains(where: isTextFile) else { throw Problem.tooManyFiles }
+      return try await add(to: items) { draft in
+        guard let place = SharedItems.place(in: draft, part: 0, type: kind.mime) else { throw Problem.failed }
+        try await copy(provider, kind, to: place)
+        return [.file(type: kind.mime)] + (lines >= linesOfText ? [.text(text)] : [])
+      }
+    }
+
+    if lines > 0, pictures.isEmpty || lines >= linesOfText {
+      let words = others.filter { has($0, .plainText) }
+      let fromFile = !words.isEmpty && words.allSatisfy(isTextFile)
+      return try await add(to: items) { _ in [.text(text, fromFile: fromFile)] }
+    }
 
     guard !pictures.isEmpty else { throw Problem.unsupported }
     guard pictures.count <= maxPictures else { throw Problem.tooManyPictures }
@@ -106,6 +142,39 @@ enum ShareInput {
     if let text = item as? String { return webAddress(URL(string: text)) }
     if let data = item as? Data, data.count <= maxLink * 2 { return webAddress(URL(dataRepresentation: data, relativeTo: nil)) }
     return nil
+  }
+
+  // MARK: - Files
+
+  private static func document(_ provider: NSItemProvider) -> Document? {
+    has(provider, Document.calendar.type) ? .calendar : has(provider, .pdf) ? .pdf : nil
+  }
+
+  /// Files hands over the address of the file with it. Other apps give only its name.
+  private static func isTextFile(_ provider: NSItemProvider) -> Bool {
+    guard has(provider, .plainText) else { return false }
+    let ending = ((provider.suggestedName ?? "") as NSString).pathExtension
+    return has(provider, .fileURL) || (!ending.isEmpty && UTType(filenameExtension: ending)?.conforms(to: .plainText) == true)
+  }
+
+  private static func copy(_ provider: NSItemProvider, _ kind: Document, to place: URL) async throws {
+    var done = await file(provider, kind.type) { url in copy(url, kind.most, to: place) }
+    if done == nil, let url = await object(provider, .fileURL) as? URL, url.isFileURL { done = copy(url, kind.most, to: place) }
+    guard let done else { throw Problem.unreadableFile }
+    try done.get()
+  }
+
+  /// The size is known before anything is copied. Whether it is a real PDF or calendar is for the app to find out.
+  private static func copy(_ file: URL, _ most: Int, to place: URL) -> Result<Void, Problem> {
+    guard let facts = try? file.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey]), facts.isRegularFile == true, let size = facts.fileSize, size > 0
+    else { return .failure(.unreadableFile) }
+    guard size <= most else { return .failure(.largeFile) }
+    do {
+      try SharedItems.copy(file, to: place)
+      return .success(())
+    } catch {
+      return .failure(.failed)
+    }
   }
 
   // MARK: - Text
