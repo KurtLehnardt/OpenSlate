@@ -21,12 +21,12 @@ case "$KIND" in
   ipad)
     SIZES="2064x2752 2048x2732"
     SCREENS=("today|the Today tab" "calendar-week|Calendar > Week" "tasks|the Tasks tab" "meals|the Meals tab"
-      "rewards|Tasks > Rewards" "calendar-month|Calendar > Month" "what-can-i-make|Meals > All recipes > What can I make?")
+      "rewards|Tasks > Rewards" "calendar-month|Calendar > Month" "what-can-i-make|Meals > Recipes > What can I make?")
     ;;
   iphone)
     SIZES="1206x2622 1179x2556 1320x2868 1290x2796 1260x2736"
     SCREENS=("calendar-week|Calendar > Week" "tasks|the Tasks tab" "meals|the Meals tab" "groceries|Lists > Groceries"
-      "rewards|Tasks > Rewards" "calendar-month|Calendar > Month" "recipe|Meals > All recipes > any recipe")
+      "rewards|Tasks > Rewards" "calendar-month|Calendar > Month" "recipe|Meals > Recipes > Lentil soup")
     ;;
   *) echo "The second argument must be ipad or iphone." >&2; exit 2 ;;
 esac

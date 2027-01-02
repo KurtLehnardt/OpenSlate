@@ -39,8 +39,13 @@ export async function createDemoHousehold(d: Driver, repos: Repos, { now, timezo
     for (const p of DEMO_PEOPLE) ids[p.key] = (await r.members.create({ household_id, name: p.name, color: p.color, role: p.role })).id
     const idsOf = (who: readonly Person[]) => who.map((p) => ids[p])
 
+    // The Sunday of the current week, which the weekdays of the events are counted from.
+    const sunday = addDays(today, -new Date(`${today}T00:00:00Z`).getUTCDay())
     for (const e of DEMO_EVENTS) {
-      const first = addDays(today, e.weekly ? e.day - 14 : e.day)
+      const { when } = e
+      const weekly = 'every' in when
+      const first =
+        'day' in when ? addDays(today, when.day) : addDays(sunday, 'every' in when ? when.every - 14 : when.week * 7 + when.weekday)
       const last = e.from ? first : addDays(first, (e.days ?? 1) - 1)
       await r.events.create({
         household_id,
@@ -49,7 +54,7 @@ export async function createDemoHousehold(d: Driver, repos: Repos, { now, timezo
         start_time: `${first}T${e.from ?? '00:00'}:00`,
         end_time: e.from ? `${last}T${e.to}:00` : `${last}T23:59:59`,
         all_day: !e.from,
-        recurrence_rule: e.weekly ? 'RRULE:FREQ=WEEKLY' : null,
+        recurrence_rule: weekly ? 'RRULE:FREQ=WEEKLY' : null,
         location: e.place ?? null,
         description: e.note ?? null,
         countdown: e.countdown ?? false,

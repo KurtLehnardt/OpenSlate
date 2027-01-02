@@ -69,6 +69,8 @@ And these are in the app and **claimed**, so keep them working:
 | Device calendars (EventKit) and iCal subscriptions | More > Calendars & weather |
 | Import events from a photo or PDF, read on the device (iOS only) | Calendar > + > Import events |
 | Chores with stars, routines, rewards with adult approval behind the PIN | Tasks tab, `components/rewards/RewardsView.tsx` |
+| Wall display of the chores, one column for each person | Tasks tab > Wall display, `components/tasks/TasksWallView.tsx` |
+| Countdowns to a day | Calendar > an event > Show countdown |
 | Recipes typed, pasted, from a web page, or from a photo (photo is iOS only); pantry | Meals tab |
 | Say which ingredients you have, recognised on the device (iOS only) | Meals tab > All recipes > What can I make? > Speak |
 | Household sharing through the user's iCloud, inviting another parent (iOS, in the production build) | More > Security & data > Household sharing |
