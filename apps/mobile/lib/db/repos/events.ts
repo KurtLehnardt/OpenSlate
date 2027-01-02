@@ -6,7 +6,7 @@
 import type { Driver, SqlValue } from '../driver'
 import { emit } from '../bus'
 import { decodeRow, encodeRow, parseJson, type EventRecord } from '../rows'
-import { assertWallClock } from '../../wallclock'
+import { assertWallClock, isWallClock } from '../../wallclock'
 import { generateId } from '../../utils'
 import { categoriesOf, categoryName } from '../../meal-plan/categories'
 import { isMealSlot, mealEventTimes, mealEventTitle, mealSlotTime } from '../../meal-event-time'
@@ -54,23 +54,38 @@ const SELECT_VIEW = `SELECT e.*, m.id AS m_id, m.name AS m_name, m.color AS m_co
            LEFT JOIN members m ON m.id = e.member_id
            LEFT JOIN meals ml ON ml.id = e.meal_id`
 
+/**
+ * An event as the app reads it. The schema checks only the shape of a time, so sync or a restore can bring one that
+ * names no real day: such an end, or place in a series, reads as none. The row keeps what it has.
+ */
+function readEvent(raw: Raw): EventRecord {
+  const event = decodeRow('events', raw)
+  return {
+    ...event,
+    end_time: isWallClock(event.end_time) ? event.end_time : null,
+    original_start: isWallClock(event.original_start) ? event.original_start : null,
+  }
+}
+
 function withMembers(raw: Raw): EventWithMembers {
-  return { ...decodeRow('events', raw), memberIds: decodeAssigned(raw.assigned, raw.member_id as string | null).map((m) => m.id) }
+  return { ...readEvent(raw), memberIds: decodeAssigned(raw.assigned, raw.member_id as string | null).map((m) => m.id) }
 }
 
 function toView(raw: Raw): EventView {
   const member: EventMember | null =
     raw.m_id == null ? null : { id: raw.m_id as string, name: raw.m_name as string, color: raw.m_color as string }
   const members = decodeAssigned(raw.assigned, raw.member_id as string | null, member)
-  return { ...decodeRow('events', raw), member, memberIds: members.map((m) => m.id), members }
+  return { ...readEvent(raw), member, memberIds: members.map((m) => m.id), members }
 }
 
 /**
+ * The events of a list. One whose start names no real day (readEvent) is on no day, so it is left out.
+ *
  * With the linked meal's category (meal planner depth 10.4): the calendar hides a hidden category's meal events. And
  * with its day and dishes: an event can be changed on the calendar, and Today's dinner tile shows the meal.
  */
 const viewsOf = (raws: Raw[]): EventView[] =>
-  raws.map((raw) => ({
+  raws.filter((raw) => isWallClock(raw.start_time)).map((raw) => ({
     ...toView(raw),
     mealType: (raw.ml_meal_type as string | null | undefined) ?? null,
     mealDate: (raw.ml_date as string | null | undefined) ?? null,

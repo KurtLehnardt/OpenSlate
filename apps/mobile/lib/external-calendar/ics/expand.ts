@@ -9,9 +9,9 @@
  * on UTC instants.
  *
  * Every series is capped (MAX_OCCURRENCES_PER_SERIES per window) so a hostile or
- * careless rule cannot hang the app. A rule that can never match (a 30th of
- * February), that is out of range, or that repeats every minute or second is
- * shown once, at its start, without being iterated; a rule that still needs more
+ * careless rule cannot hang the app. A rule that cannot be used (readRule and
+ * ruleDates of @skylite/shared: it can never match, is out of range, or repeats
+ * every minute or second) is shown once, at its start; a rule that needs more
  * than MAX_RULE_STEPS steps is stopped the same way.
  *
  * The cost of a window does not depend on the size of the feed. A feed is
@@ -23,6 +23,7 @@
  * or whose UNTIL is before it, is not expanded at all, and the dates of an
  * RDATE or EXDATE list are looked at by wall clock before any is converted.
  */
+import { MAX_RULE_STEPS, readRule, ruleDates, type RuleOptions } from '@skylite/shared'
 import { RRule } from 'rrule'
 import { fastForwardSeries } from '../../recurrence'
 import { parseWallClock, toWallClock } from '../../wallclock'
@@ -31,7 +32,7 @@ import { isKnownZone } from './zones'
 
 export const MAX_OCCURRENCES_PER_SERIES = 2000
 /** The most steps one rule may take from its (fast-forwarded) start to the end of the window; past that it is shown once. */
-export const MAX_RULE_STEPS = 50_000
+export { MAX_RULE_STEPS }
 /** The default time one feed may spend expanding one window (checked between events). */
 export const DEFAULT_BUDGET_MS = 1500
 const DAY_MS = 86_400_000
@@ -175,69 +176,14 @@ function slotOfTime(t: IcsTime, z: Zones): Slot | null {
   return { key: slotKeyOfTime(t, z), start, date: t.kind === 'date' ? t.date : undefined }
 }
 
-const gcd = (a: number, b: number): number => (b === 0 ? a : gcd(b, a % b))
-
-const list = (v: unknown): number[] => (v === null || v === undefined ? [] : (Array.isArray(v) ? v : [v]).filter((x): x is number => typeof x === 'number'))
-const DAYS_IN_MONTH = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
-
-type RuleOptions = ReturnType<typeof RRule.parseString>
-
-/** Throws when the rule can never match, has a value out of range, or repeats more often than hourly. */
-function assertWorkableRule(rule: RuleOptions): void {
-  if (typeof rule.freq !== 'number' || rule.freq < 0 || rule.freq > 6) throw new Error('no frequency')
-  if (rule.freq === RRule.SECONDLY || rule.freq === RRule.MINUTELY) throw new Error('more often than hourly')
-  const inRange = (values: number[], min: number, max: number, allowNegative: boolean) =>
-    values.every((v) => Number.isInteger(v) && ((v >= min && v <= max) || (allowNegative && v <= -min && v >= -max)))
-  const bymonth = list(rule.bymonth)
-  const bymonthday = list(rule.bymonthday)
-  if (!inRange(bymonth, 1, 12, false)) throw new Error('BYMONTH out of range')
-  if (!inRange(bymonthday, 1, 31, true)) throw new Error('BYMONTHDAY out of range')
-  if (!inRange(list(rule.byyearday), 1, 366, true)) throw new Error('BYYEARDAY out of range')
-  if (!inRange(list(rule.byweekno), 1, 53, true)) throw new Error('BYWEEKNO out of range')
-  if (!inRange(list(rule.bysetpos), 1, 366, true)) throw new Error('BYSETPOS out of range')
-  if (!inRange(list(rule.byhour), 0, 23, false)) throw new Error('BYHOUR out of range')
-  if (!inRange(list(rule.byminute), 0, 59, false)) throw new Error('BYMINUTE out of range')
-  if (!inRange(list(rule.bysecond), 0, 60, false)) throw new Error('BYSECOND out of range')
-  if (bymonth.length > 0 && bymonthday.length > 0) {
-    // Some chosen day must exist in some chosen month (a 29th of February does: leap years).
-    const possible = bymonth.some((m) => bymonthday.some((d) => Math.abs(d) <= DAYS_IN_MONTH[m - 1]))
-    if (!possible) throw new Error('no such day in those months')
-  }
-}
-
-/** How many steps a rule takes between looks at the clock. */
-const CLOCK_EVERY_STEPS = 1000
-
 /**
- * Makes the rule throw once it has taken more than MAX_RULE_STEPS steps (it reads `interval` on every step),
- * or when `outOfTime` says so (asked every CLOCK_EVERY_STEPS steps, so one heavy series cannot outlast the budget).
- */
-function limitSteps(rule: RRule, outOfTime: () => boolean): void {
-  const options = rule.options as { interval: number }
-  const interval = options.interval
-  let reads = 0
-  Object.defineProperty(options, 'interval', {
-    configurable: true,
-    get() {
-      if (++reads > MAX_RULE_STEPS * 2) throw new Error('too many steps')
-      if (reads % CLOCK_EVERY_STEPS === 0 && outOfTime()) throw new Error('out of time')
-      return interval
-    },
-  })
-}
-
-/**
- * Whether lib/recurrence.ts, which has no limit of its own, can expand a rule from a file for the window [from, to) without
- * running away: a rule without any day is otherwise looked through to the year 9999. The times are wall clocks.
+ * Whether lib/recurrence.ts can use a rule from a file for the window [from, to); it shows the event once otherwise.
+ * The times are wall clocks.
  */
 export function canExpandRule(rule: string, start: string, from: string, to: string, outOfTime: () => boolean): boolean {
   try {
     const ff = fastForwardSeries(rule, start, new Date(`${from}Z`))
-    const options = RRule.fromString(ff.rule).origOptions
-    assertWorkableRule(options)
-    const series = new RRule({ ...options, dtstart: new Date(`${ff.start}Z`) }, true)
-    limitSteps(series, outOfTime)
-    series.between(new Date(`${from}Z`), new Date(`${to}Z`), true, (_d, i) => i < MAX_OCCURRENCES_PER_SERIES)
+    ruleDates(ff.rule, new Date(`${ff.start}Z`), new Date(`${from}Z`), new Date(`${to}Z`), { outOfTime })
     return true
   } catch {
     return false
@@ -264,26 +210,17 @@ function seriesSlots(ev: RawEvent, w: Window, z: Zones, spanMs: number, useRule:
       const parts = rule.split(';').filter((p) => p !== '')
       const untilPart = parts.find((p) => /^UNTIL=/i.test(p))
       const body = parts.filter((p) => !/^UNTIL=/i.test(p)).join(';')
-      const probe = RRule.parseString(body)
-      assertWorkableRule(probe)
-
       const startWall = `${ev.start.date}T${ev.start.time}`
+      const probe = readRule(body, new Date(`${startWall}Z`))
+
       const winFrom = z.floatOf(w.start, zone) - spanMs - 2 * DAY_MS
       const winTo = z.floatOf(w.end, zone) + 2 * DAY_MS
       let ff = fastForwardSeries(body, startWall, new Date(winFrom))
 
-      const interval = Math.max(1, probe.interval ?? 1)
+      const interval = probe.interval ?? 1
       const dt = Date.parse(`${startWall}Z`)
-      if (probe.freq === RRule.HOURLY) {
-        // Sub-daily: step the start forward by whole days that are also whole periods, so the phase and BY filters hold.
-        const periodMs = 3_600_000 * interval
-        if (probe.count != null) {
-          if ((winFrom - dt) / periodMs > MAX_RULE_STEPS) throw new Error('too many steps')
-        } else if (winFrom > dt) {
-          const step = (periodMs / gcd(periodMs, DAY_MS)) * DAY_MS
-          const k = Math.floor((winFrom - dt) / step) - 1
-          if (k > 0) ff = { rule: body, start: new Date(dt + k * step).toISOString().slice(0, 19) }
-        }
+      if (probe.count != null && probe.freq === RRule.HOURLY) {
+        if ((winFrom - dt) / (3_600_000 * interval) > MAX_RULE_STEPS) throw new Error('too many steps')
       } else if (probe.count != null && !hasBy(probe) && (probe.freq === RRule.DAILY || probe.freq === RRule.WEEKLY)) {
         // A plain counted daily or weekly rule: its last date is known, so one that ended before the window is skipped
         // without iterating, and one that is still running starts near the window with the count reduced.
@@ -296,7 +233,7 @@ function seriesSlots(ev: RawEvent, w: Window, z: Zones, spanMs: number, useRule:
         }
       }
 
-      const options = RRule.fromString(ff.rule).origOptions
+      const options = readRule(ff.rule)
       // UNTIL is read in the start's own terms.
       if (untilPart) {
         const u = untilPart.slice(6).trim()
@@ -312,9 +249,7 @@ function seriesSlots(ev: RawEvent, w: Window, z: Zones, spanMs: number, useRule:
         }
         if (Number.isFinite(untilMs)) options.until = new Date(untilMs)
       }
-      const series = new RRule({ ...options, dtstart: new Date(`${ff.start}Z`) }, true)
-      limitSteps(series, outOfTime)
-      floatSlots = series.between(new Date(winFrom), new Date(winTo), true, (_d, i) => i < MAX_OCCURRENCES_PER_SERIES)
+      floatSlots = ruleDates(options, new Date(`${ff.start}Z`), new Date(winFrom), new Date(winTo), { limit: MAX_OCCURRENCES_PER_SERIES, outOfTime })
     } catch {
       // An unreadable, impossible or runaway rule: the event is shown once, at its start.
       const only = slotOfTime(ev.start, z)

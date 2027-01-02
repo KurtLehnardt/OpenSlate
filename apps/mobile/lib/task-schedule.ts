@@ -25,7 +25,7 @@
  * end_date (inclusive) ends every kind. A skip handles a task for its day
  * only: only 'done' rows move the "once" and "completion" anchors.
  */
-import { RRule } from 'rrule'
+import { readRule, ruleDates } from '@skylite/shared'
 import type { CompletionStatus, TaskScheduleFields } from './db/rows'
 import { assignedIds } from './member-assign'
 import { describeCustomRepeat, formatRepeatDate, parseRepeat } from './event-repeat'
@@ -146,7 +146,8 @@ const isDateKey = (v: unknown): v is string => typeof v === 'string' && DATE_KEY
 /**
  * The stored recurrence as one RRULE line, or null for no repeat. The presets
  * become their FREQ; an 'RRULE:' line (routines on chosen weekdays, built by
- * lib/event-repeat buildCustomRule) is kept; any other text is no repeat.
+ * lib/event-repeat buildCustomRule) is kept; any other text, and a rule that
+ * cannot be used (readRule), is no repeat.
  */
 export function repeatRule(recurrence: string | null | undefined): string | null {
   const r = recurrence?.trim()
@@ -154,7 +155,8 @@ export function repeatRule(recurrence: string | null | undefined): string | null
   if (PRESETS[r]) return PRESETS[r]
   if (/^RRULE:/i.test(r)) {
     try {
-      RRule.fromString(r)
+      // The repeat of a task begins at midnight of its first day.
+      readRule(r, new Date(0))
       return r
     } catch {
       return null
@@ -193,7 +195,7 @@ export function scheduleOccursOn(task: ScheduleTask, day: string, tz: string): b
 /**
  * The days in [from, to] (inclusive 'YYYY-MM-DD' keys) that an RRULE line
  * anchored on `anchor` falls on, never before the anchor, in order. Expanded
- * once with `rrule.between` in floating UTC (lib/recurrence.ts), so a daylight
+ * once with `ruleDates` in floating UTC (lib/recurrence.ts), so a daylight
  * saving change can never move a day. Shared by tasks (scheduleDays) and
  * repeating meals (lib/meal-series.ts), so the same rule falls on the same
  * days for both. An unusable rule has no days.
@@ -206,8 +208,7 @@ export function ruleDays(rule: string, anchor: string, from: string, to: string)
     const lo = floating(`${first}T00:00:00`)
     const hi = floating(`${to}T00:00:00`)
     const ff = fastForwardSeries(rule, `${anchor}T00:00:00`, lo)
-    const r = new RRule({ ...RRule.fromString(ff.rule).origOptions, dtstart: floating(ff.start) })
-    for (const d of r.between(lo, hi, true)) out.push(fromFloating(d).slice(0, 10))
+    for (const d of ruleDates(ff.rule, floating(ff.start), lo, hi)) out.push(fromFloating(d).slice(0, 10))
   } catch {
     // an unusable rule has no days
   }
@@ -216,7 +217,7 @@ export function ruleDays(rule: string, anchor: string, from: string, to: string)
 
 /**
  * The days in [from, to] a 'schedule' task falls on (anchor and end date
- * included), expanded once with `rrule.between` instead of once per day.
+ * included), expanded once instead of once per day.
  */
 export function scheduleDays(task: ScheduleTask, from: string, to: string, tz: string): Set<string> {
   const rule = repeatRule(task.recurrence)
@@ -234,8 +235,8 @@ export function nextScheduleDay(task: ScheduleTask, day: string, tz: string): st
   try {
     const after = floating(`${from}T00:00:00`)
     const ff = fastForwardSeries(rule, `${anchor}T00:00:00`, after)
-    const r = new RRule({ ...RRule.fromString(ff.rule).origOptions, dtstart: floating(ff.start) })
-    const next = r.after(after, false)
+    const last = new Date(after.getTime() + (NEXT_SEARCH_DAYS + 1) * 86_400_000)
+    const [next] = ruleDates(ff.rule, floating(ff.start), new Date(after.getTime() + 1000), last, { limit: 1 })
     if (!next) return null
     const key = fromFloating(next).slice(0, 10)
     if (daysBetween(day, key) > NEXT_SEARCH_DAYS) return null

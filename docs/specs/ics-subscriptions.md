@@ -598,8 +598,10 @@ those are converted between time zones; a series that starts after the window
 or whose UNTIL is before it, and RDATE and EXDATE values outside it, are
 skipped by wall clock first (20 000 events: about 30 ms, it was about 1700 ms).
 A rule that can never match, has a value out of range, or repeats every minute
-or second is shown once at its start without iterating; any other rule is
-stopped after 50 000 steps and shown once. Parse limits: text is cut to four
+or second is shown once at its start; any other rule is stopped after 50 000
+steps and shown once. That check (`packages/shared/src/utils/rule-dates.ts`) is
+the same for imported files and for the household's own events, tasks and
+meals. Parse limits: text is cut to four
 times its final length before it is cleaned, and an event keeps at most 5 000
 RDATE and 5 000 EXDATE values (the rest are counted and a warning says so).
 Zone rules are not evaluated from `VTIMEZONE` (`STANDARD` and

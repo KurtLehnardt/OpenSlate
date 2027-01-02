@@ -6,7 +6,7 @@
  *   asks for the PIN, and the app opens on the last used profile.
  * - The PIN guards ADMIN AREAS AND ACTIONS only (household settings, add or
  *   remove members, reward approval and creation, the PIN settings screen,
- *   backup restore, erase all data, and on every device deleting a list, a
+ *   backup, restore, erase all data, and on every device deleting a list, a
  *   task, an event or a recipe: lib/delete-guard.ts, issue #366), whichever
  *   profile is selected. Crediting a chore to someone else is an admin action
  *   on a personal device only; on a shared family display it is free
