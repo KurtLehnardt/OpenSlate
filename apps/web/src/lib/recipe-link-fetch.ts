@@ -96,6 +96,12 @@ export interface LinkFetchOptions {
   maxBytes?: number
 }
 
+/** A file other than a recipe page (a calendar feed) for fetchLinkedFile. */
+export interface LinkedFileKind {
+  accept: string
+  userAgent: string
+}
+
 class LinkFetchFailure extends Error {
   constructor(readonly code: LinkFetchErrorCode) {
     super(code)
@@ -201,7 +207,7 @@ export function pinnedLookup(pins: ResolvedAddress[]) {
 }
 
 /** The request options for one hop: the host name for TLS, the pinned address for the socket. */
-export function buildRequestOptions(url: URL, pins: ResolvedAddress[]): https.RequestOptions {
+export function buildRequestOptions(url: URL, pins: ResolvedAddress[], file?: LinkedFileKind): https.RequestOptions {
   return {
     protocol: 'https:',
     hostname: url.hostname,
@@ -217,19 +223,19 @@ export function buildRequestOptions(url: URL, pins: ResolvedAddress[]): https.Re
     // A fresh connection every time: no pooled socket to some other address.
     agent: false,
     headers: {
-      'User-Agent': RECIPE_IMPORT_USER_AGENT,
-      Accept: 'text/html,application/xhtml+xml;q=0.9',
+      'User-Agent': file?.userAgent ?? RECIPE_IMPORT_USER_AGENT,
+      Accept: file?.accept ?? 'text/html,application/xhtml+xml;q=0.9',
       'Accept-Encoding': 'gzip, deflate, br',
       'Accept-Language': 'en',
     },
   }
 }
 
-function sendRequest(url: URL, pins: ResolvedAddress[], request: RequestFn, connectTimeoutMs: number, signal: AbortSignal): Promise<IncomingMessage> {
+function sendRequest(options: https.RequestOptions, request: RequestFn, connectTimeoutMs: number, signal: AbortSignal): Promise<IncomingMessage> {
   return new Promise((resolve, reject) => {
     let req: ClientRequest
     try {
-      req = request(buildRequestOptions(url, pins))
+      req = request(options)
     } catch {
       reject(new LinkFetchFailure('network'))
       return
@@ -364,7 +370,20 @@ const LOGIN_PATH = /(?:^|[/_-])(?:log[-_]?in|sign[-_]?in|sso|auth(?:enticate)?|r
  * Downloads one page, following redirects by hand. Every hop is re-checked
  * (name rules, Pinterest, DNS vetting, pinning). Never throws.
  */
-export async function fetchRecipePage(rawUrl: string, options: LinkFetchOptions = {}): Promise<LinkFetchResult> {
+export function fetchRecipePage(rawUrl: string, options: LinkFetchOptions = {}): Promise<LinkFetchResult> {
+  return fetchLink(rawUrl, options)
+}
+
+/**
+ * Downloads a text file of another kind with the same address, redirect, size
+ * and time rules. The caller checks the text itself: servers label calendar
+ * feeds with many content types, so the type is not checked here. Never throws.
+ */
+export function fetchLinkedFile(rawUrl: string, file: LinkedFileKind, options: LinkFetchOptions = {}): Promise<LinkFetchResult> {
+  return fetchLink(rawUrl, options, file)
+}
+
+async function fetchLink(rawUrl: string, options: LinkFetchOptions, file?: LinkedFileKind): Promise<LinkFetchResult> {
   const resolve = options.resolve ?? systemResolver
   const request = options.request ?? https.request
   const connectTimeoutMs = options.connectTimeoutMs ?? CONNECT_TIMEOUT_MS
@@ -391,12 +410,12 @@ export async function fetchRecipePage(rawUrl: string, options: LinkFetchOptions 
       const url = new URL(check.url)
       // The fragment is never sent and is not part of the page address.
       url.hash = ''
-      if (hop > 0 && LOGIN_PATH.test(url.pathname)) return fail('needs_login')
+      if (!file && hop > 0 && LOGIN_PATH.test(url.pathname)) return fail('needs_login')
 
       const pins = await Promise.race([resolveVettedAddresses(url.hostname, resolve, controller.signal), deadline])
       if (typeof pins === 'string') return fail(pins)
 
-      const res = await Promise.race([sendRequest(url, pins, request, connectTimeoutMs, controller.signal), deadline])
+      const res = await Promise.race([sendRequest(buildRequestOptions(url, pins, file), request, connectTimeoutMs, controller.signal), deadline])
       const status = res.statusCode ?? 0
 
       if (status >= 300 && status < 400 && status !== 304) {
@@ -422,7 +441,7 @@ export async function fetchRecipePage(rawUrl: string, options: LinkFetchOptions 
       }
 
       const type = header(res, 'content-type')
-      if (!isHtmlContentType(type)) {
+      if (!file && !isHtmlContentType(type)) {
         res.destroy()
         return fail('not_html')
       }

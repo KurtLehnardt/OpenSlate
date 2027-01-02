@@ -1,7 +1,7 @@
 import type { VEvent, ParameterValue } from 'node-ical'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Database, SyncedCalendar } from '@/types/database'
-import { validateUrl } from '@/lib/url-validation'
+import { fetchLinkedFile, type LinkFetchOptions, type LinkedFileKind } from '@/lib/recipe-link-fetch'
 
 export interface ParsedICSEvent {
   uid: string
@@ -21,17 +21,30 @@ function extractParameterValue(value: ParameterValue | undefined): string | unde
   return String(value)
 }
 
+/** A busy shared calendar with years of events is a few MB. */
+export const MAX_FEED_BYTES = 10 * 1024 * 1024
+
+const CALENDAR_FEED: LinkedFileKind = {
+  accept: 'text/calendar, */*;q=0.5',
+  userAgent: 'OpenSlate/1.0 (calendar feed; +https://github.com/KurtLehnardt/OpenSlate)',
+}
+
 /**
- * Fetch an ICS URL and parse all VEVENT items into a flat array.
+ * Fetch an ICS URL and parse all VEVENT items into a flat array. Throws when
+ * the answer is not a calendar, so a sync never mistakes an error page for a
+ * calendar without events.
  */
-export async function fetchAndParseICS(url: string): Promise<ParsedICSEvent[]> {
-  const urlCheck = validateUrl(url)
-  if (!urlCheck.valid) {
-    throw new Error(urlCheck.error ?? 'Invalid URL')
+export async function fetchAndParseICS(url: string, options: LinkFetchOptions = {}): Promise<ParsedICSEvent[]> {
+  const feed = await fetchLinkedFile(url, CALENDAR_FEED, { maxBytes: MAX_FEED_BYTES, ...options })
+  if (!feed.ok) {
+    throw new Error(`Calendar feed not read: ${feed.error}`)
+  }
+  if (!/^\uFEFF?\s*BEGIN:VCALENDAR/i.test(feed.html)) {
+    throw new Error('Calendar feed not read: not a calendar')
   }
 
   const ical = await import('node-ical')
-  const data = await ical.async.fromURL(url)
+  const data = await ical.async.parseICS(feed.html)
   const events: ParsedICSEvent[] = []
 
   for (const key of Object.keys(data)) {

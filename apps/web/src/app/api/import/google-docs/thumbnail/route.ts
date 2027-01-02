@@ -3,6 +3,7 @@ import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { getActiveDriveToken } from '@/lib/google-drive'
 import { getActivePhotosToken } from '@/lib/google-photos'
+import { MEDIA_TIMEOUT_MS, readLimitedBody, requestGoogleMedia } from '@/lib/google-media-fetch'
 import { isAllowedGoogleMediaUrl } from '@/lib/url-validation'
 
 export const runtime = 'nodejs'
@@ -74,35 +75,17 @@ export async function GET(request: NextRequest) {
   }
 
   try {
-    // `redirect: 'manual'` -- the default 'follow' enforces the host allowlist on
-    // the FIRST HOP ONLY. Undici does strip the Authorization header on a
-    // cross-origin redirect, so a redirect off Google cannot leak the caller's
-    // OAuth token, but the response BODY is still relayed back through our origin.
-    // A Google open redirect would therefore turn this route into a general-purpose
-    // SSRF/content proxy. Refusing to follow removes that residual surface: every
-    // byte this handler returns came from a host that passed isAllowedGoogleMediaUrl.
-    const fetchThumbnail = (token?: string) =>
-      fetch(url, {
-        redirect: 'manual',
-        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-      })
-
-    // A manual-redirect fetch surfaces 3xx as an ordinary response, so `ok` is
-    // false for them and the fallback chain below treats them as a failed attempt.
-    // That is the intent: we never chase the Location header.
-    let res: Response | null = null
-    if (driveToken) {
-      res = await fetchThumbnail(driveToken)
-    }
-
-    // If Drive token failed or missing, try Photos token
-    if ((!res || !res.ok) && photosToken) {
-      res = await fetchThumbnail(photosToken)
-    }
-
-    // Last resort: try without auth (some Google URLs are public)
-    if (!res || !res.ok) {
-      res = await fetchThumbnail()
+    // Drive token first, then the Photos token, then none (some Google URLs are
+    // public). Redirects are never followed: a 3xx arrives as an ordinary answer
+    // and counts as a failed attempt, so every byte returned here came from a
+    // host that passed isAllowedGoogleMediaUrl.
+    const res = await requestGoogleMedia(
+      url,
+      [driveToken, photosToken],
+      AbortSignal.timeout(MEDIA_TIMEOUT_MS)
+    )
+    if (!res) {
+      return new NextResponse('URL host is not allowed', { status: 400 })
     }
 
     if (isRedirect(res)) {
@@ -120,21 +103,20 @@ export async function GET(request: NextRequest) {
     // execute here.
     //
     // A `startsWith('image/')` prefix check is not enough: it admits
-    // `image/svg+xml`, and an SVG is a script container. The host allowlist is a
-    // suffix match on `.googleapis.com`, which `storage.googleapis.com` satisfies
-    // -- so an attacker only has to drop an SVG into any public GCS bucket and
-    // point this proxy at it to get same-origin JavaScript. `nosniff` does NOT
-    // save us: it constrains sniffing, not the declared type, and an SVG served
-    // as image/svg+xml still executes its scripts on top-level navigation.
+    // `image/svg+xml`, and an SVG is a script container. `nosniff` does not
+    // help there: it constrains sniffing, not the declared type.
     //
     // An exact allowlist of non-executable raster types is the only safe form.
     // Anything else -- SVG, HTML, XML, video, an absent header -- is relabelled
     // image/jpeg, which no browser will ever execute.
     const upstreamType = (res.headers.get('content-type') || '').split(';')[0].trim().toLowerCase()
     const contentType = ALLOWED_IMAGE_TYPES.has(upstreamType) ? upstreamType : 'image/jpeg'
-    const buffer = await res.arrayBuffer()
+    const bytes = await readLimitedBody(res)
+    if (!bytes) {
+      return new NextResponse('Thumbnail is too large', { status: 502 })
+    }
 
-    return new NextResponse(buffer, {
+    return new NextResponse(bytes, {
       headers: {
         'Content-Type': contentType,
         // Belt and braces with the clamp above: even if a non-raster body slips
