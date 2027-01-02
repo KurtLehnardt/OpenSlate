@@ -94,7 +94,7 @@ export default function CalendarScreen() {
   const display = useCalendarDisplay()
   const weekStart = calendarWeekStart(display.weekStart)
   const [weekDay, setWeekDay] = useState(() => new Date())
-  /** Presses of the Today button, so the week and day grids scroll to the current hour again. */
+  /** Presses of the Today button and returns to Today, so the week and day grids scroll to the current hour again. */
   const [todayRequest, setTodayRequest] = useState(0)
   const currentWeekStart = useMemo(() => startOfWeek(weekDay, weekStart), [weekDay, weekStart])
   // When a midnight passes, what showed today moves on; a day, month or week the person chose stays.
@@ -131,6 +131,8 @@ export default function CalendarScreen() {
     setCurrentMonth(now)
     setWeekDay(now)
     setOffer(null)
+    // The week and day grids move to the current hour too, as after the Today button.
+    setTodayRequest((n) => n + 1)
   }, [])
   useOnReturnHome(backToToday)
   const handleSelectSlot = useCallback((date: Date, hour: number) => {

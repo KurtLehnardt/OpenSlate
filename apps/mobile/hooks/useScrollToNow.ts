@@ -1,6 +1,6 @@
 /**
- * Where the day and week time grids stand: at the current hour when they first appear and after the Today button.
- * Nothing else moves them, so a person who has scrolled stays where they are when events arrive, at midnight and
+ * Where the day and week time grids stand: at the current hour when they first appear, after the Today button and
+ * after the app's own return to Today. Nothing else moves them, so a person who has scrolled stays where they are when events arrive, at midnight and
  * when the week or day changes.
  *
  * The first scroll waits for the ScrollView to report both its own height and its content's. A scroll sent on a
@@ -16,7 +16,7 @@ export function nowScrollY(hourHeight: number, now: Date): number {
 
 /**
  * Spread the result onto the ScrollView (`ref` is `scrollRef`). `todayRequest` counts the presses of the Today
- * button: each new value scrolls to the current hour again.
+ * button and the returns to Today: each new value scrolls to the current hour again.
  */
 export function useScrollToNow(hourHeight: number, todayRequest = 0) {
   const scrollRef = useRef<ScrollView>(null)
