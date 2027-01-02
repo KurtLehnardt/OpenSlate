@@ -93,7 +93,7 @@ vi.mock('../../components/layout/ScreenContainer', async () => {
   return { ScreenContainer: ({ children }: { children?: ReactNode }) => h('div', null, children) }
 })
 vi.mock('../../hooks/useTimeFormat', () => ({
-  useTimeFormat: () => ({ formatTime: () => '9:00', formatTimeRange: () => '9:00 - 10:00', formatDateTime: () => 'Dec 24' }),
+  useTimeFormat: () => ({ formatTime: () => '9:00', formatTimeRange: () => '9:00 - 10:00', formatHHmm: (v: string) => v, formatDateTime: () => 'Dec 24' }),
 }))
 vi.mock('../../hooks/usePresented', () => ({ usePresented: (v: boolean) => v }))
 vi.mock('../../theme', () => ({
