@@ -69,14 +69,14 @@ export function agendaRange(today: string): { start: string; end: string } {
 
 const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
 
-interface Entry<E> {
+export interface Entry<E> {
   event: E
   start: string
   end: string
 }
 
-/** By start, then by end; the rest only so that the order never depends on how the events came in. */
-const byStart = (a: Entry<AgendaEvent>, b: Entry<AgendaEvent>) =>
+/** By start, then by end; the rest only so that the order never depends on how the events came in. The schedule too. */
+export const byStart =(a: Entry<AgendaEvent>, b: Entry<AgendaEvent>) =>
   compare(a.start, b.start) || compare(a.end, b.end) || compare(a.event.title, b.event.title) || compare(a.event.id, b.event.id)
 const byEnd = (a: Entry<AgendaEvent>, b: Entry<AgendaEvent>) => compare(a.end, b.end) || byStart(a, b)
 

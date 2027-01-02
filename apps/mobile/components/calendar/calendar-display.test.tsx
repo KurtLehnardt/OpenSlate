@@ -366,8 +366,11 @@ describe.each(['light', 'dark', 'high-contrast'])('dim past events, %s', (theme)
       ['2026-12-26', 'Ski trip, All day, day 2 of 3, at Alta'],
       ['2026-12-27', 'Ski trip, Until 11:00, day 3 of 3, at Alta'],
     ])
-    // It is the 26th: the trip goes on, so none of its rows is past, as in the month and the week.
-    expect(rows('Ski trip').map((r) => style(r.firstElementChild).backgroundColor)).toEqual([RED, RED, RED])
+    // It is the 26th: the trip goes on, and only its day that is over is past.
+    expect(rows('Ski trip').map((r) => style(r.firstElementChild).backgroundColor)).toEqual([undefined, RED, RED])
+    expect(style(rows('Ski trip')[0].firstElementChild)).toMatchObject({ borderWidth: 2, borderColor: RED })
+    const plain = schedule({ events: [trip] }).host.querySelectorAll('[aria-label^="Ski trip, "]')
+    expect(Array.from(plain, (r) => style(r.firstElementChild).backgroundColor)).toEqual([RED, RED, RED])
     // The list starts on the 25th: the fair began the day before.
     expect(rows('Fair').map((r) => r.getAttribute('aria-label'))).toEqual(['Fair, All day, day 2 of 2'])
     expect(style(rows('Fair')[0].firstElementChild)).toMatchObject({ borderWidth: 2, borderColor: RED })

@@ -159,7 +159,8 @@ export default function ScheduleView({
       }
 
       const times = rowTimes(event, day, { formatHHmm, formatTimeRange }, householdTimezone)
-      const past = isPast(event)
+      // A trip that goes on is past on its days that are over, and only there.
+      const past = isPast(event) || (dimPast && day < todayKey)
       const color = getEventColor(event, accent, colors)
       // A past event has no alpha on its words: they take the secondary colour, which reads at 4.5:1.
       return (
@@ -185,7 +186,7 @@ export default function ScheduleView({
         </TouchableOpacity>
       )
     },
-    [onSelectEvent, accent, colors, styles, formatHHmm, formatTimeRange, householdTimezone, isPast]
+    [onSelectEvent, accent, colors, styles, formatHHmm, formatTimeRange, householdTimezone, isPast, dimPast, todayKey]
   )
 
   const renderFooter = useCallback(() => {
