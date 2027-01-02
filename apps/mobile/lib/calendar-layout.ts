@@ -3,7 +3,8 @@
  * under plain node. Widths are in points.
  */
 
-import { formatDateForInput, toHouseholdTime } from '@skylite/shared'
+import { formatDateForInput } from '@skylite/shared'
+import { eventDays, isOnDay, type DatedEvent } from './event-days'
 import { DEFAULT_MASTER_WIDTH, DETAIL_MIN_WIDTH, type Breakpoint } from './layout'
 import { parseWallClock } from './wallclock'
 
@@ -83,6 +84,63 @@ export function calendarFontSize(size: number, bp: Breakpoint): number {
 }
 
 /**
+ * Advance widths of the system font as parts of the font size: not below the measured width of digits, "to" and AM
+ * or PM at 11pt and larger, so a line counted here fits without being made smaller.
+ */
+const ADVANCE: Record<string, number> = { ':': 0.29, ' ': 0.28, '\u00a0': 0.28, '.': 0.29, t: 0.38, o: 0.58, A: 0.69, P: 0.65, M: 0.88, m: 0.89 }
+const DIGIT_ADVANCE = 0.65
+const OTHER_ADVANCE = 0.62
+
+/** About how wide `text` is in points. */
+export function timeTextWidth(text: string, fontSize: number): number {
+  let width = 0
+  for (const char of text) width += /\d/.test(char) ? DIGIT_ADVANCE : (ADVANCE[char] ?? OTHER_ADVANCE)
+  return width * fontSize
+}
+
+/** Lines `text` takes in `width` points when it breaks at spaces; 0 when one of its words does not fit a line. */
+export function wrappedLines(text: string, width: number, fontSize: number): number {
+  let lines = 1
+  let line = ''
+  // At ordinary spaces only: a no-break space holds its two sides together.
+  for (const word of text.split(' ')) {
+    if (timeTextWidth(word, fontSize) > width) return 0
+    const longer = line ? `${line} ${word}` : word
+    if (timeTextWidth(longer, fontSize) <= width) line = longer
+    else {
+      lines += 1
+      line = word
+    }
+  }
+  return lines
+}
+
+/** A week block's left stripe and padding, which its text does not get. */
+const BLOCK_SIDES = 11
+/** A week block's padding above and below, and the gap over the time. */
+const BLOCK_ENDS = 9
+const BLOCK_TITLE_FONT = 11
+const LINE_HEIGHT = 1.2
+
+/**
+ * Lines for the time under the title of a week view block: 1 or 2, or 0 when the whole time does not fit. A time
+ * that is cut short says less than none, and the block's place in the grid already shows it.
+ * `scale` is how much larger the text is drawn (the text size setting times Dynamic Type).
+ */
+export function weekTimeLines(
+  text: string,
+  block: { width: number; height: number; fontSize: number; scale: number },
+): 0 | 1 | 2 {
+  const font = block.fontSize * block.scale
+  const needed = wrappedLines(text, block.width - BLOCK_SIDES, font)
+  const room = Math.floor(
+    (block.height - BLOCK_ENDS - BLOCK_TITLE_FONT * block.scale * LINE_HEIGHT) / (font * LINE_HEIGHT),
+  )
+  if (needed === 0 || needed > room || needed > 2) return 0
+  return needed === 1 ? 1 : 2
+}
+
+/**
  * Master (month grid) width for the expanded calendar TwoPane: everything
  * except the minimum detail pane (plus 1pt for the hairline divider), so the
  * grid gets as much room as TwoPane allows and the pair still splits.
@@ -151,9 +209,9 @@ export function weekQueryRange(weekStart: Date): DateRange {
 
 /**
  * Events query range for a single day. The end is padded by one day (and the
- * start by one day, within the buffer below) so the household-timezone filter
- * still sees events whose stored instant falls on a neighbouring device-local
- * day. The start is padded back by 7 days, the same buffer the month query
+ * start by one day, within the buffer below) so that an all-day event of a
+ * device calendar, which is on the device's midnights, is read whatever the
+ * household's zone is (lib/event-days.ts). The start is padded back by 7 days, the same buffer the month query
  * uses, because the query matches on `start_time`: multi-day events that began
  * earlier but still overlap the day would otherwise be dropped.
  */
@@ -181,39 +239,31 @@ export function selectedDayQueryRange(selectedDate: Date, monthRange: DateRange)
 }
 
 /**
- * Re-express a stored instant as wall-clock time in the household's timezone,
- * the same conversion the month grid uses. Falls back to the device's local
- * time when there is no timezone or it is invalid.
+ * Events that are on the calendar day `day` (whose local fields name the day),
+ * including the middle days of multi-day events. The month grid takes the days
+ * of an event from the same function (lib/event-days.ts). Order is preserved.
  */
-export function toHouseholdDate(iso: string, householdTimezone?: string): Date {
-  const d = new Date(iso)
-  if (!householdTimezone || Number.isNaN(d.getTime())) return d
-  try {
-    return toHouseholdTime(d, householdTimezone)
-  } catch {
-    return d
-  }
-}
-
-/**
- * Events that overlap the calendar day `day` (whose local fields name the
- * day) in household time, including the middle days of multi-day events.
- * Order is preserved.
- */
-export function eventsOnDay<T extends { start_time: string; end_time?: string }>(
+export function eventsOnDay<T extends DatedEvent>(
   events: T[],
   day: Date,
   householdTimezone?: string,
 ): T[] {
-  const dayStart = new Date(day.getFullYear(), day.getMonth(), day.getDate())
-  const dayEnd = new Date(day.getFullYear(), day.getMonth(), day.getDate(), 23, 59, 59)
+  const key = formatDateForInput(day)
   return events.filter((event) => {
-    const start = toHouseholdDate(event.start_time, householdTimezone)
-    if (Number.isNaN(start.getTime())) return false
-    let end = event.end_time ? toHouseholdDate(event.end_time, householdTimezone) : start
-    if (Number.isNaN(end.getTime()) || end < start) end = start
-    return start <= dayEnd && end >= dayStart
+    const days = eventDays(event, householdTimezone)
+    return days !== null && isOnDay(days, key)
   })
+}
+
+/**
+ * Where the block of a timed event ends in the day and week grids. Without an end after `start` it is an hour long, but
+ * not past midnight: the event is on its start day only, as in every other view (lib/event-days.ts).
+ */
+export function gridEnd(event: DatedEvent, start: Date): Date {
+  const end = event.end_time ? new Date(event.end_time) : null
+  if (end && end.getTime() > start.getTime()) return end
+  const midnight = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 1).getTime()
+  return new Date(Math.min(start.getTime() + 3_600_000, midnight))
 }
 
 /*

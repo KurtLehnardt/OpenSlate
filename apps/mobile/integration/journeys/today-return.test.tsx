@@ -5,6 +5,7 @@
  */
 import { act } from 'react'
 import { describe, expect, it } from 'vitest'
+import { layout } from '../../components/testing/rn-dom-mock'
 import { touch } from '../../components/testing/rn-touch'
 import { fakeQueue } from '../../lib/commands/testing/native-queue'
 import { saveDeviceMode } from '../../lib/device-mode-store'
@@ -279,6 +280,23 @@ describe('the tabs start afresh', () => {
     await wake(app)
     await app.press('Calendar tab')
     expect(app.screen.getByLabel('Week view').getAttribute('aria-selected')).toBe('true')
+  })
+
+  it.each(['Week view', 'Day view'])('the hours of the %s are at the current hour again', async (view) => {
+    const app = await open()
+    await app.press('Calendar tab')
+    await app.press(view)
+    type Grid = HTMLElement & { __onScrollBeginDrag?: () => void; __onContentSizeChange?: (w: number, h: number) => void }
+    const grid = Array.from(document.querySelectorAll<Grid>('div')).find((el) => el.__onScrollBeginDrag)!
+    act(() => {
+      layout(grid, 700, 800)
+      grid.__onContentSizeChange?.(700, 1440)
+      grid.__onScrollBeginDrag?.()
+    })
+    app.natives.scrolls.length = 0
+    await idle(app, 6)
+    // The app is on Today; the calendar behind it moved to the hour it is now, a little after 9.
+    expect(app.natives.scrolls.map((c) => c.args[0])).toEqual([{ y: 440, animated: false }])
   })
 })
 

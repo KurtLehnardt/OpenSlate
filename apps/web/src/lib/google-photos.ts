@@ -96,7 +96,7 @@ export async function pollPickerSession(token: string, sessionId: string): Promi
   id: string
   mediaItemsSet: boolean
 }> {
-  const res = await fetch(`https://photospicker.googleapis.com/v1/sessions/${sessionId}`, {
+  const res = await fetch(`https://photospicker.googleapis.com/v1/sessions/${encodeURIComponent(sessionId)}`, {
     headers: { Authorization: `Bearer ${token}` },
   })
   if (!res.ok) {
@@ -120,7 +120,7 @@ export async function getPickerMediaItems(token: string, sessionId: string): Pro
   }>
 }> {
   // The Picker API media items endpoint uses dot notation, not slash
-  const res = await fetch(`https://photospicker.googleapis.com/v1/mediaItems?sessionId=${sessionId}&pageSize=100`, {
+  const res = await fetch(`https://photospicker.googleapis.com/v1/mediaItems?sessionId=${encodeURIComponent(sessionId)}&pageSize=100`, {
     headers: { Authorization: `Bearer ${token}` },
   })
   if (!res.ok) {
@@ -129,13 +129,4 @@ export async function getPickerMediaItems(token: string, sessionId: string): Pro
     throw new Error(`Failed to get picker media items: ${res.status}`)
   }
   return res.json()
-}
-
-export async function downloadGooglePhoto(token: string, baseUrl: string, width = 2048, height = 2048): Promise<ArrayBuffer> {
-  const url = `${baseUrl}=w${width}-h${height}`
-  const res = await fetch(url, {
-    headers: { Authorization: `Bearer ${token}` },
-  })
-  if (!res.ok) throw new Error('Failed to download photo')
-  return res.arrayBuffer()
 }

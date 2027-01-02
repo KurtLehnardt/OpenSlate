@@ -54,6 +54,7 @@ import { hasPendingDraft, subscribePendingDraft, takePendingDraft } from '../../
 import { useAnnounce } from '../../hooks/useAnnounce';
 import { TRUNCATED_NOTICE, formHasContent, stillUnparsed, type GeneratedDraft, type ImportDraft } from '../../lib/recipe-import/review';
 import { guardRemove } from '../../lib/recipe-import/discard-guard';
+import { moveContent } from '../../lib/share/move';
 import { batchDraft, markSaved, openBatch, nextInQueue, queuePlace, sameAsDraft } from '../../lib/recipe-import/batch';
 import { MAX_SOURCE_URL_CHARS, checkSourceUrl } from '../../lib/recipe-source-url';
 import { useHousehold } from '../../contexts/HouseholdContext';
@@ -151,7 +152,7 @@ function RecipeFormScreen({ item, follows, onNext }: { item?: string; follows: b
   const several = received?.several ?? null;
   const severalText = several ? `This text may hold ${several.count} recipes. Show them` : null;
   useAnnounce(severalText);
-  // Set when the list takes the place of this form, so that nothing asks a second time.
+  // Set when the list or the event import takes the place of this form, so that nothing asks a second time.
   const toList = useRef(false);
   // `saving` reaches the button with the next render. A second tap before that must not store a second recipe.
   const savingRef = useRef(false);
@@ -269,22 +270,34 @@ function RecipeFormScreen({ item, follows, onNext }: { item?: string; follows: b
     });
   }, [guard, generated, listed, navigation]);
 
-  const showSeveral = () => {
-    if (!several || saving || toList.current) return;
+  /** The text goes to another screen, which takes the place of this form. */
+  const leaveWithText = (question: string, open: () => void) => {
+    if (saving || toList.current) return;
     const go = () => {
-      if (toList.current || !openBatch(several.text)) return;
-      toList.current = true;
-      router.replace({ pathname: '/recipe/import-list', params: { host: 'manager' } });
+      if (!toList.current) open();
     };
     if (untouched) {
       go();
       return;
     }
-    Alert.alert('Discard your changes?', 'The list shows the recipes as they are in the text.', [
+    Alert.alert('Discard your changes?', question, [
       { text: 'Keep editing', style: 'cancel' },
       { text: 'Discard', style: 'destructive', onPress: go },
     ]);
   };
+  const showSeveral = () =>
+    leaveWithText('The list shows the recipes as they are in the text.', () => {
+      if (!several || !openBatch(several.text)) return;
+      toList.current = true;
+      router.replace({ pathname: '/recipe/import-list', params: { host: 'manager' } });
+    });
+  const sharedText = received?.sharedText;
+  const showEvents = () =>
+    leaveWithText('The event import gets the text as it was shared.', () => {
+      if (sharedText === undefined) return;
+      toList.current = true;
+      router.replace({ pathname: '/event/import', params: { shared: moveContent({ text: sharedText, pages: [], applied: null }) } });
+    });
 
   const stillUnparsedLines = useMemo(() => stillUnparsed(unparsedLines, ingredients), [unparsedLines, ingredients]);
 
@@ -429,6 +442,11 @@ function RecipeFormScreen({ item, follows, onNext }: { item?: string; follows: b
         {severalText ? (
           <TouchableOpacity style={styles.several} onPress={showSeveral} accessibilityRole="button" accessibilityHint="Opens a list to choose from">
             <Text style={[styles.severalText, { color: accent }]}>{severalText}</Text>
+          </TouchableOpacity>
+        ) : null}
+        {sharedText !== undefined ? (
+          <TouchableOpacity style={styles.several} onPress={showEvents} accessibilityRole="button">
+            <Text style={[styles.severalText, { color: accent }]}>Not a recipe? Look for events</Text>
           </TouchableOpacity>
         ) : null}
 

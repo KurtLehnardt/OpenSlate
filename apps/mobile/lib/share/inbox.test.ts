@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { SharedKind } from './item'
 import { fakeItems, itemName, TAKEN, type FakeItems } from './testing/fake-items'
 
 const app = vi.hoisted(() => ({ module: null as unknown, warnings: [] as unknown[][] }))
@@ -8,6 +9,7 @@ vi.mock('../logger', () => ({ logWarn: (...args: unknown[]) => void app.warnings
 let fake: FakeItems
 let inbox: typeof import('./inbox')
 const text = (value: string) => ({ kind: 'text', text: value })
+const take = (id: unknown, ...kinds: SharedKind[]) => inbox.takeSharedItem(id, kinds)
 
 beforeEach(async () => {
   fake = fakeItems()
@@ -27,7 +29,7 @@ describe('the inbox of a build without the extension', () => {
     for (let i = 0; i < 3; i++) expect(inbox.sharedItems()).toBeNull()
     expect(await inbox.nextSharedItem()).toBeNull()
     expect(await inbox.countSharedItems()).toBe(0)
-    expect(inbox.takeSharedItem(itemName(1), 'text')).toBeNull()
+    expect(take(itemName(1), 'text')).toBeNull()
     expect(fake.calls.filter((call) => call !== 'available')).toEqual([])
     expect(fake.calls.length).toBeLessThanOrEqual(1)
   })
@@ -42,8 +44,8 @@ describe('the inbox', () => {
     expect(fake.items.size).toBe(2)
     expect(await inbox.nextSharedItem()).toMatchObject({ id: itemName(1) })
 
-    expect(inbox.takeSharedItem(itemName(1), 'text')).toEqual(text('First'))
-    expect(inbox.takeSharedItem(itemName(1), 'text')).toBeNull()
+    expect(take(itemName(1), 'text')).toEqual(text('First'))
+    expect(take(itemName(1), 'text')).toBeNull()
     expect([...fake.items.keys()]).toEqual([itemName(2)])
     expect(await inbox.nextSharedItem()).toMatchObject({ id: itemName(2) })
   })
@@ -51,25 +53,42 @@ describe('the inbox', () => {
   it('gives the pictures as files of the folder that was taken', async () => {
     fake.add(1, { kind: 'file', type: 'image/jpeg' }, { kind: 'file', type: 'image/jpeg' })
     await inbox.nextSharedItem()
-    expect(inbox.takeSharedItem(itemName(1), 'pictures')).toEqual({ kind: 'pictures', files: [`${TAKEN}/${itemName(1)}/1.jpg`, `${TAKEN}/${itemName(1)}/2.jpg`] })
+    expect(take(itemName(1), 'pictures')).toEqual({ kind: 'pictures', files: [`${TAKEN}/${itemName(1)}/1.jpg`, `${TAKEN}/${itemName(1)}/2.jpg`] })
+  })
+
+  it('gives a PDF and a calendar file with their address, and a calendar that came as text as it is', async () => {
+    fake.add(1, { kind: 'file', type: 'application/pdf' }, text('Beside it'))
+    fake.add(2, { kind: 'file', type: 'text/calendar' })
+    fake.add(3, text('BEGIN:VCALENDAR'))
+    const taken = []
+    for (const n of [1, 2, 3]) {
+      await inbox.nextSharedItem()
+      expect(take(itemName(n), 'text', 'pictures')).toBeNull()
+      taken.push(take(itemName(n), 'text', 'pdf', 'calendar'))
+    }
+    expect(taken).toEqual([
+      { kind: 'pdf', file: `${TAKEN}/${itemName(1)}/1.pdf`, text: 'Beside it' },
+      { kind: 'calendar', file: `${TAKEN}/${itemName(2)}/1.ics` },
+      { kind: 'calendar', text: 'BEGIN:VCALENDAR' },
+    ])
   })
 
   it('gives nothing for another id or to another screen, also when the item exists', async () => {
     fake.add(1, text('First'))
     fake.add(2, text('Second'))
-    expect(inbox.takeSharedItem(itemName(1), 'text')).toBeNull()
+    expect(take(itemName(1), 'text')).toBeNull()
     await inbox.nextSharedItem()
-    for (const id of [itemName(2), '../x', undefined, [itemName(1)]]) expect(inbox.takeSharedItem(id, 'text')).toBeNull()
-    expect(inbox.takeSharedItem(itemName(1), 'link')).toBeNull()
+    for (const id of [itemName(2), '../x', undefined, [itemName(1)]]) expect(take(id, 'text')).toBeNull()
+    expect(take(itemName(1), 'link')).toBeNull()
     expect(fake.calls).not.toContain('take')
-    expect(inbox.takeSharedItem(itemName(1), 'text')).not.toBeNull()
+    expect(take(itemName(1), 'text')).not.toBeNull()
   })
 
   it('says so when the item has gone meanwhile', async () => {
     fake.add(1, text('First'))
     await inbox.nextSharedItem()
     fake.items.clear()
-    expect(inbox.takeSharedItem(itemName(1), 'text')).toBe('failed')
+    expect(take(itemName(1), 'text')).toBe('failed')
   })
 
   it.each([
@@ -80,7 +99,7 @@ describe('the inbox', () => {
     fake.add(2, text('Second'))
     breakIt()
     await inbox.nextSharedItem()
-    expect(inbox.takeSharedItem(itemName(1), 'text')).toBe('failed')
+    expect(take(itemName(1), 'text')).toBe('failed')
     expect(await inbox.countSharedItems()).toBe(1)
     expect(await inbox.nextSharedItem()).toMatchObject({ id: itemName(2) })
     expect(fake.items.size).toBe(2)
@@ -127,7 +146,7 @@ describe('Erase all data', () => {
     await inbox.nextSharedItem()
     expect(inbox.eraseSharedItems()).toBe('gone')
     expect(fake.items.size).toBe(0)
-    expect(inbox.takeSharedItem(itemName(1), 'text')).toBeNull()
+    expect(take(itemName(1), 'text')).toBeNull()
   })
 
   it('says when something is left', () => {

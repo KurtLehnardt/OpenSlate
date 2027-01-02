@@ -22,6 +22,7 @@ import { sameRule } from './event-repeat'
 import {
   isSeriesOccurrence,
   occurrenceId,
+  occurrenceMs,
   parseOccurrenceId,
   shiftWallClock,
   splitRule,
@@ -123,7 +124,7 @@ function inherit(master: EventWithMembers): EventFields {
 }
 
 const occurrenceEnd = (master: EventWithMembers, occStart: string) =>
-  master.end_time ? shiftWallClock(occStart, wallClockDiffMs(master.end_time, master.start_time)) : null
+  master.end_time ? shiftWallClock(occStart, occurrenceMs(master)) : null
 
 /**
  * True when `fields` carries a recurrence rule that means something else than

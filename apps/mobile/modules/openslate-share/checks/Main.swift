@@ -55,13 +55,26 @@ func parts(_ place: Place) -> [[String: String]] {
 
 func text(_ value: String) -> NSItemProvider { NSItemProvider(object: value as NSString) }
 func link(_ value: String) -> NSItemProvider { NSItemProvider(object: URL(string: value)! as NSURL) }
-func picture(_ url: URL, _ type: UTType = .jpeg) -> NSItemProvider {
+func picture(_ url: URL, _ type: UTType = .jpeg) -> NSItemProvider { file(url, type) }
+
+/// `address`: as Files does it, the address of the file is there too.
+func file(_ url: URL, _ type: UTType, address: Bool = false, name: String? = nil) -> NSItemProvider {
   let provider = NSItemProvider()
   provider.registerFileRepresentation(forTypeIdentifier: type.identifier, fileOptions: [], visibility: .all) { done in
     done(url, false, nil)
     return nil
   }
+  if address { provider.registerObject(url as NSURL, visibility: .all) }
+  provider.suggestedName = name
   return provider
+}
+
+/// A file of zeros that takes no room on the disk.
+func hollow(_ url: URL, _ size: Int) throws {
+  files.createFile(atPath: url.path, contents: nil)
+  let handle = try FileHandle(forWritingTo: url)
+  try handle.truncate(atOffset: UInt64(size))
+  try handle.close()
 }
 
 /// A picture with one colour, and the place where it was taken.
@@ -260,12 +273,73 @@ func input(_ base: URL) async throws {
   let half = try await shared([picture(small, .png), picture(broken)])
   check("one that cannot be read refuses the whole item, and no draft is left", half.0 == .unreadablePicture && names(half.2.root).isEmpty)
   let huge = base.appendingPathComponent("huge.jpg")
-  files.createFile(atPath: huge.path, contents: nil)
-  let handle = try FileHandle(forWritingTo: huge)
-  try handle.truncate(atOffset: UInt64(SharedPicture.maxBytes + 1))
-  try handle.close()
-  check("a file that is too large is refused", try await shared([picture(huge)]).0 == .largePicture)
-  check("no message is long", ShareInput.Problem.allCases.allSatisfy { $0.words.count <= 70 && $0.words.hasSuffix(".") })
+  try hollow(huge, SharedPicture.maxBytes + 1)
+  check("a picture that is too large is refused", try await shared([picture(huge)]).0 == .largePicture)
+
+  // PDFs, calendar files and text files.
+  let calendarType = UTType("com.apple.ical.ics")!
+  let pdf = base.appendingPathComponent("plan.pdf")
+  try Data("%PDF-1.4 plan".utf8).write(to: pdf)
+  let calendar = base.appendingPathComponent("match.ics")
+  try Data("BEGIN:VCALENDAR".utf8).write(to: calendar)
+  let list = base.appendingPathComponent("list.txt")
+  try Data("Soup\n1 onion".utf8).write(to: list)
+  let pdfPart = ["kind": "file", "type": "application/pdf"]
+  let onePdf = try await shared([file(pdf, .pdf, address: true)], ["plan.pdf"])
+  check("a PDF from Files", onePdf.0 == nil && onePdf.1 == [pdfPart])
+  let takenPdf = onePdf.2.items.take(onePdf.2.items.waiting()[0])!
+  check("its file is the same, byte for byte", try names(takenPdf) == ["1.pdf"] && Data(contentsOf: takenPdf.appendingPathComponent("1.pdf")) == Data(contentsOf: pdf))
+  check("the original is still there", files.fileExists(atPath: pdf.path))
+  let oneCalendar = try await shared([file(calendar, calendarType)])
+  check("a calendar file, and not as text", oneCalendar.1 == [["kind": "file", "type": "text/calendar"]])
+  check("its file is taken too", oneCalendar.2.items.take(oneCalendar.2.items.waiting()[0]).map(names) == ["1.ics"])
+  check("a short text beside a PDF is its caption", try await shared([file(pdf, .pdf), text("The plan")]).1 == [pdfPart])
+  check("a longer one is kept with it", try await shared([file(pdf, .pdf), text("Hello\nthe plan\nis here")]).1 == [pdfPart, ["kind": "text", "text": "Hello\nthe plan\nis here"]])
+  check("the address of a page wins over its PDF", try await shared([link(page), file(pdf, .pdf)]).1 == [["kind": "link", "url": page]])
+  check("the PDF wins over its own address", try await shared([link("https://www.example.com/plan.PDF"), file(pdf, .pdf)]).1 == [pdfPart])
+  let calendarPart = ["kind": "file", "type": "text/calendar"]
+  check("a calendar file wins over its own address", try await shared([link("https://www.example.com/team.ics?week=1"), file(calendar, calendarType)]).1 == [calendarPart])
+  check("the address of another file wins", try await shared([link("https://www.example.com/team.ics"), file(pdf, .pdf)]).1.first?["kind"] == "link")
+  check("the address of a PDF alone is an address", try await shared([link("https://www.example.com/plan.pdf")]).1.first?["kind"] == "link")
+  for several in [[file(pdf, .pdf), file(pdf, .pdf)], [file(pdf, .pdf), file(calendar, calendarType)], [file(pdf, .pdf), picture(small, .png)], [file(pdf, .pdf), file(list, .plainText, address: true)]] {
+    let (problem, _, place) = try await shared(several)
+    if problem != .tooManyFiles || !names(place.root).isEmpty { print("FAIL several files") }
+  }
+  check("several files are refused, and no draft is left", true)
+  let fromFile = [["kind": "text", "text": "Soup\n1 onion", "from": "file"]]
+  check("a text file says that it is one", try await shared([file(list, .plainText, address: true)]).1 == fromFile)
+  check("also when only its name says so", try await shared([file(list, .plainText, name: "list.txt")]).1 == fromFile)
+  check("a marked text with a name is none", try await shared([file(list, .plainText, name: "Mr. Soup")]).1.first?["from"] == nil)
+  let words = "Elternabend f\u{FC}r alle\n12. M\u{E4}rz \u{2013} 19 Uhr"
+  for encoding in [String.Encoding.windowsCP1252, .utf16] {
+    let old = base.appendingPathComponent("old.txt")
+    try words.data(using: encoding)!.write(to: old)
+    let (problem, found, _) = try await shared([file(old, .plainText, address: true)])
+    if problem != nil || found != [["kind": "text", "text": words, "from": "file"]] { print("FAIL text file \(encoding)") }
+  }
+  check("a text file of an older program is read too", true)
+  let binary = base.appendingPathComponent("binary.txt")
+  try Data([0xFF, 0x00, 0xD8, 0x00, 0x00, 0x81]).write(to: binary)
+  let noText = try await shared([file(binary, .plainText, address: true)])
+  check("a text file that is none says so", noText.0 == .unreadableFile && names(noText.2.root).isEmpty)
+  for (type, most) in [(UTType.pdf, ShareInput.maxPdf), (calendarType, ShareInput.maxCalendar)] {
+    let edge = base.appendingPathComponent("edge-\(most)")
+    try hollow(edge, most)
+    let fits = try await shared([file(edge, type)])
+    let taken = fits.2.items.take(fits.2.items.waiting().first ?? "")
+    if fits.0 != nil || taken.map(names)?.count != 1 { print("FAIL largest file \(type)") }
+    try hollow(edge, most + 1)
+    let over = try await shared([file(edge, type)])
+    if over.0 != .largeFile || !names(over.2.root).isEmpty { print("FAIL too large file \(type)") }
+  }
+  check("the largest files are taken, larger ones refused, and no draft is left", true)
+  let nothing = base.appendingPathComponent("nothing.pdf")
+  try Data().write(to: nothing)
+  let none = try await shared([file(nothing, .pdf)])
+  check("an empty file is refused", none.0 == .unreadableFile && names(none.2.root).isEmpty)
+  check("a folder is refused", try await shared([file(place.container, .pdf)]).0 == .unreadableFile)
+
+  check("no message is long",ShareInput.Problem.allCases.allSatisfy { $0.words.count <= 70 && $0.words.hasSuffix(".") })
 
   // Cancel while it works.
   let cancelled = try Place(base)
@@ -277,6 +351,29 @@ func input(_ base: URL) async throws {
   check("Cancel saves nothing", stopped && names(cancelled.root).isEmpty)
 }
 
+/// When iOS offers OpenSlate. Each list is the types of one attachment.
+func offered(_ rule: String) {
+  let predicate = NSPredicate(format: rule)
+  func offers(_ attachments: [String]...) -> Bool {
+    predicate.evaluate(with: ["extensionItems": [["attachments": attachments.map { ["registeredTypeIdentifiers": $0] }]]] as NSDictionary)
+  }
+  let address = "public.file-url"
+  let picture = ["public.jpeg"]
+  check("offered for a web address, text and both", offers(["public.url"]) && offers(["public.utf8-plain-text"]) && offers(["public.plain-text"], ["public.url"]))
+  check("offered for a page of Safari with more beside it", offers(["public.url"], ["com.apple.property-list"]))
+  check("offered for pictures, also as files", offers(picture) && offers(["public.heic", address]) && offers(picture, picture, picture))
+  check("offered for twenty pictures, and not for more", offersMany(predicate, 20) && !offersMany(predicate, 21))
+  check("offered for a PDF, with and without the address of the file", offers(["com.adobe.pdf", address]) && offers(["com.adobe.pdf"]))
+  check("offered for a calendar file", offers(["com.apple.ical.ics", address]) && offers(["com.apple.ical.ics"]))
+  check("offered for a text file", offers(["public.plain-text", address]) && offers(["net.daringfireball.markdown", address]))
+  check("offered for a PDF beside its web address", offers(["public.url"], ["com.adobe.pdf"]))
+  check("not offered for Word files, archives, films and sound", ![["org.openxmlformats.wordprocessingml.document"], ["public.zip-archive"], ["public.mpeg-4"], ["public.mp3"]].contains { offers($0 + [address]) || offers($0) })
+  check("not offered for two web addresses or for nothing", !offers(["public.url"], ["public.url"]) && !offers())
+}
+func offersMany(_ predicate: NSPredicate, _ number: Int) -> Bool {
+  predicate.evaluate(with: ["extensionItems": [["attachments": Array(repeating: ["registeredTypeIdentifiers": ["public.jpeg"]], count: number)]]] as NSDictionary)
+}
+
 @main struct Main {
   static func main() async throws {
     setvbuf(stdout, nil, _IOLBF, 0)
@@ -285,5 +382,6 @@ func input(_ base: URL) async throws {
     try await folder(base)
     try erase(base)
     try await input(base)
+    offered(CommandLine.arguments[2])
   }
 }

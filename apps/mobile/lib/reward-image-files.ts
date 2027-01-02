@@ -66,7 +66,7 @@ export function deleteRewardImageFile(name: string): boolean {
   }
 }
 
-/** Delete the file a stored image_url value points at (no-op for icons, urls, none). */
+/** Delete the file a stored image_url value points at (no-op for icons, none). */
 export function deleteRewardImageValue(value: string | null | undefined): void {
   const name = rewardImageFileNameOf(value)
   if (name) deleteRewardImageFile(name)

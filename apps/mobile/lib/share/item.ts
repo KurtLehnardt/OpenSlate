@@ -6,24 +6,39 @@
  */
 import { MAX_SPLIT_CHARS } from '@skylite/shared'
 import { FILE_ENDINGS, SHARED_VERSION } from '../../modules/openslate-share'
+import { looksLikeCalendar } from '../external-calendar/ics/parse'
 import { MAX_PHOTO_PAGES } from '../recipe-import/photo-pages'
 import { MAX_URL_CHARS } from '../recipe-import/url-policy'
+import { guessSide } from './guess'
 
 export interface SharedContents {
   link: { kind: 'link'; url: string }
-  text: { kind: 'text'; text: string }
+  /** `file`: it was the content of a text file. */
+  text: { kind: 'text'; text: string; file?: true }
   /** The names of the files in the folder of the item. */
   pictures: { kind: 'pictures'; files: string[] }
+  /** `text`: what stood beside it. */
+  pdf: { kind: 'pdf'; file: string; text: string | null }
+  /** Some apps hand over the content of a calendar file as text. */
+  calendar: { kind: 'calendar'; file: string } | { kind: 'calendar'; text: string }
 }
 export type SharedKind = keyof SharedContents
 export type SharedContent = SharedContents[SharedKind]
 
-/** Where each kind is imported. The screen shows it for review, and nothing is saved before that. */
-export const SHARED_SCREENS: Readonly<Record<SharedKind, string>> = {
-  link: '/recipe/import-link',
-  text: '/recipe/import',
-  pictures: '/recipe/import-photo',
+/** Where a content is imported. The screen shows it for review, and nothing is saved before that. `today`: YYYY-MM-DD. */
+export function sharedScreen(content: SharedContent, today: string): (typeof SHARED_SCREENS)[number] {
+  switch (content.kind) {
+    case 'link':
+      return '/recipe/import-link'
+    case 'pictures':
+      return '/recipe/import-photo'
+    case 'text':
+      return content.file || guessSide(content.text, today) === 'events' ? '/event/import' : '/recipe/import'
+    default:
+      return '/event/import'
+  }
 }
+export const SHARED_SCREENS = ['/recipe/import-link', '/recipe/import', '/recipe/import-photo', '/event/import'] as const
 
 const WEB_ADDRESS = /^https?:\/\/[^\s/]\S*$/i
 const isLink = (value: string): boolean => value.length <= MAX_URL_CHARS && WEB_ADDRESS.test(value)
@@ -65,16 +80,28 @@ export function parseSharedItem(json: string): SharedContent | null {
   if (version !== SHARED_VERSION || !Array.isArray(parts)) return null
 
   let text: string | null = null
+  let fromFile = false
   const files: string[] = []
+  const documents: { type: string; file: string }[] = []
   for (const [i, part] of parts.entries()) {
-    const { kind, url, text: words, type } = (part ?? {}) as Record<string, unknown>
+    const { kind, url, text: words, type, from } = (part ?? {}) as Record<string, unknown>
     if (kind === 'link' && typeof url === 'string' && isLink(url)) return { kind: 'link', url }
-    if (kind === 'text' && typeof words === 'string' && words.trim() !== '' && words.length <= MAX_SPLIT_CHARS) text ??= words
-    if (kind === 'file' && typeof type === 'string' && Object.hasOwn(FILE_ENDINGS, type) && type.startsWith('image/')) files.push(`${i + 1}.${FILE_ENDINGS[type]}`)
+    if (kind === 'text' && text === null && typeof words === 'string' && words.trim() !== '' && words.length <= MAX_SPLIT_CHARS) {
+      text = words
+      fromFile = from === 'file'
+    }
+    if (kind === 'file' && typeof type === 'string' && Object.hasOwn(FILE_ENDINGS, type)) {
+      const file = `${i + 1}.${FILE_ENDINGS[type]}`
+      if (type.startsWith('image/')) files.push(file)
+      else documents.push({ type, file })
+    }
   }
+  const [document] = documents
+  if (document) return document.type === 'application/pdf' ? { kind: 'pdf', file: document.file, text } : { kind: 'calendar', file: document.file }
   if (text !== null) {
+    if (looksLikeCalendar(text)) return { kind: 'calendar', text }
     const url = linkInText(text)
-    return url === null ? { kind: 'text', text } : { kind: 'link', url }
+    return url === null ? { kind: 'text', text, ...(fromFile ? { file: true } : {}) } : { kind: 'link', url }
   }
   return files.length > 0 && files.length <= MAX_PHOTO_PAGES ? { kind: 'pictures', files } : null
 }

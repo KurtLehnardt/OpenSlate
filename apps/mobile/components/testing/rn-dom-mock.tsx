@@ -49,12 +49,13 @@ function host(tag: string, role?: string, scrolls = false) {
     if (value?.text !== undefined) dom['data-value'] = value.text
     if (Array.isArray(props.accessibilityActions)) dom['data-actions'] = JSON.stringify(props.accessibilityActions)
     if (typeof props.keyboardVerticalOffset === 'number') dom['data-keyboard-offset'] = String(props.keyboardVerticalOffset)
-    if (typeof props.onScroll === 'function' || typeof props.onContentSizeChange === 'function' || typeof props.onLayout === 'function' || typeof props.onAccessibilityAction === 'function' || typeof props.onAccessibilityTap === 'function' || typeof props.onAccessibilityEscape === 'function' || typeof props.onTextLayout === 'function' || typeof props.onStartShouldSetResponderCapture === 'function') {
+    if (typeof props.onScroll === 'function' || typeof props.onContentSizeChange === 'function' || typeof props.onLayout === 'function' || typeof props.onAccessibilityAction === 'function' || typeof props.onAccessibilityTap === 'function' || typeof props.onAccessibilityEscape === 'function' || typeof props.onTextLayout === 'function' || typeof props.onStartShouldSetResponderCapture === 'function' || typeof props.onScrollBeginDrag === 'function') {
       const own = dom.ref
       dom.ref = (el: (HTMLElement & { __onScroll?: unknown; __onContentSizeChange?: unknown; __onLayout?: unknown; __onAccessibilityAction?: unknown; __onAccessibilityTap?: unknown; __onAccessibilityEscape?: unknown; __onTextLayout?: unknown }) | null) => {
         if (el) {
           el.__onLayout = props.onLayout
           el.__onScroll = props.onScroll
+          ;(el as HTMLElement & { __onScrollBeginDrag?: unknown }).__onScrollBeginDrag = props.onScrollBeginDrag
           el.__onContentSizeChange = props.onContentSizeChange
           el.__onAccessibilityAction = props.onAccessibilityAction
           el.__onAccessibilityTap = props.onAccessibilityTap
@@ -80,6 +81,8 @@ function host(tag: string, role?: string, scrolls = false) {
       }
     }
     if (props.numberOfLines !== undefined) dom['data-lines'] = String(props.numberOfLines)
+    // Text that shrinks to fit: the smallest share of its size it may take.
+    if (props.adjustsFontSizeToFit === true) dom['data-fit'] = String(props.minimumFontScale ?? '')
     if (props.disabled === true) dom['aria-disabled'] = 'true'
     else if (typeof props.accessibilityState === 'object' && props.accessibilityState && (props.accessibilityState as { disabled?: boolean }).disabled)
       dom['aria-disabled'] = 'true'
@@ -226,6 +229,8 @@ export const reactNativeMock = {
     currentState: 'active',
     addEventListener: () => ({ remove: () => {} }),
   },
+  /** An upright iPad with iOS's normal text size, unless a test overrides it. */
+  useWindowDimensions: () => ({ width: 768, height: 1024, scale: 2, fontScale: 1 }),
   AccessibilityInfo: {
     announceForAccessibility: () => {},
     isReduceMotionEnabled: async () => false,

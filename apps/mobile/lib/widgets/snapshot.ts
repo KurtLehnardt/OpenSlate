@@ -208,11 +208,10 @@ function eventsByDay(events: readonly CalendarEventData[], zone: string): (day: 
     if (day) day.push(i)
     else starting.set(startDay(i), [i])
   }
-  /** The last day it can be on, without working out an end: one without a later end lasts an hour (endOf). */
+  /** The last day it can be on, without working out an end: one without a later end stays on its day (endOf). */
   const reaches = (i: number) => {
-    const { start_time, end_time, all_day } = events[i]
-    if (end_time && end_time > start_time) return end_time.slice(0, 10)
-    return all_day ? startDay(i) : addDaysTo(startDay(i), 1)
+    const { start_time, end_time } = events[i]
+    return end_time && end_time > start_time ? end_time.slice(0, 10) : startDay(i)
   }
   const item = remembered((i: number): Item | null => {
     const source = events[i]

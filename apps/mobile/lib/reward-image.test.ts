@@ -51,11 +51,15 @@ describe('parseRewardImage', () => {
     for (const v of [null, undefined, '', '   ']) expect(parseRewardImage(v)).toEqual({ kind: 'none' })
   })
 
-  it('reads icons, files and old urls', () => {
+  it('a web address is no picture, whatever wrote it: an older version, a backup or another device', () => {
+    for (const v of ['https://example.com/a.png', 'http://example.com/a.png', ' HTTPS://example.com/a.png', '//example.com/a.png', 'file://example.com/a.png', 'data:image/png;base64,AA==']) {
+      expect(parseRewardImage(v), v).toEqual({ kind: 'none' })
+    }
+  })
+
+  it('reads icons and files', () => {
     expect(parseRewardImage('icon:pizza')).toMatchObject({ kind: 'icon', key: 'pizza' })
     expect(parseRewardImage('file:abc-123.jpg')).toEqual({ kind: 'file', name: 'abc-123.jpg' })
-    expect(parseRewardImage('https://example.com/a.png')).toEqual({ kind: 'url', url: 'https://example.com/a.png' })
-    expect(parseRewardImage('http://example.com/a.png')).toEqual({ kind: 'url', url: 'http://example.com/a.png' })
     expect(parseRewardImage('  icon:toy ')).toMatchObject({ kind: 'icon', key: 'toy' })
   })
 

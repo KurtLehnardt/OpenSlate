@@ -1,4 +1,4 @@
-import React, { useMemo, useCallback, useRef, useEffect, useState } from 'react'
+import React, { useMemo, useCallback } from 'react'
 import { formatDateForInput } from '@skylite/shared'
 import {
   View,
@@ -6,6 +6,7 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
+  useWindowDimensions,
   type StyleProp,
   type ViewStyle,
 } from 'react-native'
@@ -15,9 +16,12 @@ import { useAppTheme, readableOnLoose, withAlpha, type Palette } from '../../the
 import { useTextSize } from '../ui/Text'
 import { useBreakpoint } from '../../hooks/useBreakpoint'
 import { useLayoutWidth } from '../../hooks/useLayoutWidth'
-import { calendarFontSize, dayColumnWidth, FLOATING_BUTTON_CLEARANCE } from '../../lib/calendar-layout'
+import { calendarFontSize, dayColumnWidth, FLOATING_BUTTON_CLEARANCE, gridEnd, weekTimeLines } from '../../lib/calendar-layout'
+import { formatTimeSpan } from '../../lib/dates'
 import { useTimeFormat } from '../../hooks/useTimeFormat'
 import { usePeriodSwipe } from '../../hooks/usePeriodSwipe'
+import { useHouseholdNow } from '../../hooks/useHouseholdNow'
+import { useScrollToNow } from '../../hooks/useScrollToNow'
 import { PERIOD_ACTIONS } from '../../lib/calendar-swipe'
 import { resolveEventColor } from '../../lib/event-colors'
 import { isWeekend } from '../../lib/calendar-display'
@@ -85,6 +89,8 @@ interface WeekViewProps {
   dimPast?: boolean
   shadeWeekends?: boolean
   householdTimezone?: string
+  /** Counts the presses of the Today button; a new value scrolls the grid to the current hour. */
+  todayRequest?: number
 }
 
 /**
@@ -130,15 +136,6 @@ function formatWeekRange(days: Date[]): string {
   if (!first || !last) return ''
   const short = (d: Date) => `${MONTH_ABBR[d.getMonth()]} ${d.getDate()}`
   return `${short(first)} - ${short(last)}, ${last.getFullYear()}`
-}
-
-/** Resolve an event's end. Falls back to +1h, and never lets end precede start. */
-function resolveEnd(event: CalendarEvent, start: Date): Date {
-  const end = event.end_time ? new Date(event.end_time) : new Date(start.getTime() + 3600000)
-  if (Number.isNaN(end.getTime()) || end.getTime() <= start.getTime()) {
-    return new Date(start.getTime() + 3600000)
-  }
-  return end
 }
 
 /** "Wednesday, December 30", for VoiceOver. */
@@ -239,6 +236,7 @@ export default function WeekView({
   dimPast = false,
   shadeWeekends = false,
   householdTimezone,
+  todayRequest,
 }: WeekViewProps) {
   const forecastByDate = useMemo(() => new Map((forecast ?? []).map((f) => [f.date, f])), [forecast])
   // Measured container width, so columns stay correct inside a pane.
@@ -247,7 +245,7 @@ export default function WeekView({
   const { accent, colors } = useAppTheme()
   const timeFmt = useTimeFormat()
   // A larger text size (#255) makes the hours taller and the gutter wider, so a block still holds its lines.
-  const { box, boxScale, roomy } = useTextSize()
+  const { box, boxScale, factor, roomy } = useTextSize()
   const hourHeight = box(HOUR_HEIGHT)
   const stackDays = bp === 'compact' && boxScale > 1
   const gutterWidth = bp === 'compact' ? Math.min(box(TIME_GUTTER_WIDTH), PHONE_GUTTER_MAX) : box(TIME_GUTTER_WIDTH)
@@ -261,28 +259,10 @@ export default function WeekView({
   )
   const smallFont = calendarFontSize(9, bp)
   const labelFont = calendarFontSize(10, bp)
-  // Title plus time line needs a little more height once the time is 11pt.
-  const minHeightForTime = bp === 'compact' ? 30 : 34
-  const scrollRef = useRef<ScrollView>(null)
-  const [currentTime, setCurrentTime] = useState(new Date())
-
-  // Auto-scroll to current hour on mount
-  useEffect(() => {
-    const now = new Date()
-    const scrollY = Math.max(0, now.getHours() * hourHeight - 100)
-    const timer = setTimeout(() => {
-      // Gone after unmount, and a test renderer's stand-in may not implement scrollTo.
-      const view = scrollRef.current
-      if (typeof view?.scrollTo === 'function') view.scrollTo({ y: scrollY, animated: false })
-    }, 100)
-    return () => clearTimeout(timer)
-  }, [hourHeight])
-
-  // Update current time every minute
-  useEffect(() => {
-    const interval = setInterval(() => setCurrentTime(new Date()), 60000)
-    return () => clearInterval(interval)
-  }, [])
+  // The text size setting times iOS Dynamic Type, which the Text component follows too.
+  const textScale = factor * useWindowDimensions().fontScale
+  const scroll = useScrollToNow(hourHeight, todayRequest, householdTimezone)
+  const now = useHouseholdNow(householdTimezone)
 
   const weekDays = useMemo(() => {
     const days: Date[] = []
@@ -339,7 +319,7 @@ export default function WeekView({
           continue
         }
 
-        const end = resolveEnd(event, start)
+        const end = gridEnd(event, start)
         if (!(start < dayEnd && end > dayStart)) continue
 
         const segStart = start > dayStart ? start : dayStart
@@ -366,30 +346,23 @@ export default function WeekView({
           )
         )
 
+        const height = Math.max(((endMinutes - startMinutes) / 60) * hourHeight, minBlockHeight)
         timed[i].push({
           event,
-          top: (startMinutes / 60) * hourHeight,
-          height: Math.max(((endMinutes - startMinutes) / 60) * hourHeight, minBlockHeight),
+          // Inside the grid, also in the last minutes of the day: what sticks out of it takes no taps.
+          top: Math.min((startMinutes / 60) * hourHeight, totalHeight - height),
+          height,
           continuesBefore: start < dayStart,
           continuesAfter: end > dayEnd,
         })
       }
     }
     return { allDayByDay: allDay, timedByDay: timed }
-  }, [events, weekDays, hourHeight, minBlockHeight])
+  }, [events, weekDays, hourHeight, totalHeight, minBlockHeight])
 
-  // Current time line position
-  const currentTimeTop = useMemo(() => {
-    return (
-      currentTime.getHours() * hourHeight +
-      (currentTime.getMinutes() / 60) * hourHeight
-    )
-  }, [currentTime, hourHeight])
-
-  const todayIndex = useMemo(
-    () => weekDays.findIndex((d) => isSameDay(d, currentTime)),
-    [weekDays, currentTime]
-  )
+  // The current time line: the household's day and minute, as the events are its wall clock.
+  const currentTimeTop = (now.minute / 60) * hourHeight
+  const todayIndex = weekDays.findIndex((d) => formatDateForInput(d) === now.today)
 
   const selectedIndex = weekDays.findIndex((d) => isSameDay(d, selectedDate))
   const selectedLine = useMemo(() => shadedLine(colors, colors.primarySelected), [colors])
@@ -446,7 +419,7 @@ export default function WeekView({
       <View style={styles.headerRow}>
         <View style={styles.timeGutterHeader} />
         {weekDays.map((day, i) => {
-          const today = isSameDay(day, new Date())
+          const today = i === todayIndex
           const selected = i === selectedIndex
           const weather = forecastByDate.get(formatDateForInput(day))
           return (
@@ -535,7 +508,10 @@ export default function WeekView({
 
       {/* Time grid */}
       <ScrollView
-        ref={scrollRef}
+        ref={scroll.scrollRef}
+        onLayout={scroll.onLayout}
+        onContentSizeChange={scroll.onContentSizeChange}
+        onScrollBeginDrag={scroll.onScrollBeginDrag}
         style={styles.scrollArea}
         contentContainerStyle={GRID_SCROLL_CONTENT}
         showsVerticalScrollIndicator={false}
@@ -647,6 +623,19 @@ export default function WeekView({
                 : continuesAfter
                 ? ', continues next day'
                 : ''
+              // A phone's columns are too narrow for a time: the block's place in the grid shows it, and VoiceOver
+              // reads it in full. Wider screens say AM or PM once and may wrap.
+              const span =
+                bp === 'compact'
+                  ? ''
+                  : end
+                  ? formatTimeSpan(timeFmt.formatTime(start), timeFmt.formatTime(end))
+                  : timeFmt.formatTime(start)
+              // A wrapped line does not part a time from its AM or PM.
+              const time = span.replace(/ (?=[AP]M\b)/g, '\u00a0')
+              const timeLines = time
+                ? weekTimeLines(time, { width: colWidth - 2, height, fontSize: smallFont, scale: textScale })
+                : 0
 
               return (
                 <TouchableOpacity
@@ -672,16 +661,20 @@ export default function WeekView({
                   <Text style={[styles.eventBlockTitle, { color: onEvent }]} numberOfLines={1}>
                     {continuesBefore ? `… ${event.title}` : event.title}
                   </Text>
-                  {height > box(minHeightForTime) && (
+                  {timeLines > 0 && (
                     <Text
                       style={[
                         styles.eventBlockTime,
                         // A past event's text is already soft: any alpha would take it under 4.5:1.
                         { fontSize: smallFont, color: past ? onEvent : withAlpha(onEvent, 0.85) },
                       ]}
-                      numberOfLines={1}
+                      numberOfLines={timeLines}
+                      // weekTimeLines gives only the lines the time fits at this size. Should one be wider after
+                      // all (Bold Text, another script), it shrinks and is not cut: React Native 0.81 (Fabric)
+                      // reads no `minimumFontScale`, so there is no limit to set here but 4pt.
+                      adjustsFontSizeToFit
                     >
-                      {timeFmt.formatTimeRange(start, end, { separator: ' to ' })}
+                      {time}
                     </Text>
                   )}
                 </TouchableOpacity>

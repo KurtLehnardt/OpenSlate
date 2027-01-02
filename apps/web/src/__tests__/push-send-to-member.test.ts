@@ -115,17 +115,17 @@ describe('sendToMember', () => {
   })
 
   it('mixed member: pushes only to the web endpoint', async () => {
-    rows = [mobileRow('m1', 'ios'), webRow('w1', 'https://push.example/w1'), mobileRow('m2', 'android')]
+    rows = [mobileRow('m1', 'ios'), webRow('w1', 'https://fcm.googleapis.com/fcm/send/w1'), mobileRow('m2', 'android')]
     sendNotification.mockResolvedValue({})
     const result = await send()
     expect(sendNotification).toHaveBeenCalledTimes(1)
-    expect(sendNotification.mock.calls[0][0].endpoint).toBe('https://push.example/w1')
+    expect(sendNotification.mock.calls[0][0].endpoint).toBe('https://fcm.googleapis.com/fcm/send/w1')
     expect(result).toEqual({ lookupFailed: false, delivered: 1, failed: 0 })
     expect(deletedIds).toEqual([])
   })
 
   it.each([404, 410])('prunes an endpoint that answers %i and does not count it as failed', async (statusCode) => {
-    rows = [webRow('gone', 'https://push.example/gone'), webRow('ok', 'https://push.example/ok')]
+    rows = [webRow('gone', 'https://fcm.googleapis.com/fcm/send/gone'), webRow('ok', 'https://fcm.googleapis.com/fcm/send/ok')]
     sendNotification.mockImplementation(async (sub) => {
       if (sub.endpoint.endsWith('/gone')) throw Object.assign(new Error('gone'), { statusCode })
       return {}
@@ -136,8 +136,17 @@ describe('sendToMember', () => {
     expect(result).toEqual({ lookupFailed: false, delivered: 1, failed: 0 })
   })
 
+  it('an endpoint outside the browser push services is skipped, kept and not retried', async () => {
+    rows = [webRow('other', 'https://push.example/x'), webRow('ok', 'https://web.push.apple.com/ok')]
+    sendNotification.mockResolvedValue({})
+    const result = await send()
+    expect(sendNotification.mock.calls.map(([sub]) => sub.endpoint)).toEqual(['https://web.push.apple.com/ok'])
+    expect(result).toEqual({ lookupFailed: false, delivered: 1, failed: 0 })
+    expect(deletedIds).toEqual([])
+  })
+
   it('a transient 500 is kept, counted as failed, and not recorded as done', async () => {
-    rows = [webRow('w1', 'https://push.example/w1')]
+    rows = [webRow('w1', 'https://fcm.googleapis.com/fcm/send/w1')]
     sendNotification.mockRejectedValue(Object.assign(new Error('boom'), { statusCode: 500 }))
     const result = await send()
     expect(deletedIds).toEqual([])

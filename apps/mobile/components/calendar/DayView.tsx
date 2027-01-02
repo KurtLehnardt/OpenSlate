@@ -1,4 +1,5 @@
-import React, { useMemo, useCallback, useRef, useEffect, useState } from 'react'
+import React, { useMemo, useCallback } from 'react'
+import { formatDateForInput } from '@skylite/shared'
 import {
   View,
   TouchableOpacity,
@@ -11,9 +12,11 @@ import { useAppTheme, readableOnLoose, withAlpha, type Palette } from '../../the
 import { useTextSize } from '../ui/Text'
 import { useBreakpoint } from '../../hooks/useBreakpoint'
 import { useLayoutWidth } from '../../hooks/useLayoutWidth'
-import { calendarFontSize, dayColumnWidth } from '../../lib/calendar-layout'
+import { calendarFontSize, dayColumnWidth, gridEnd } from '../../lib/calendar-layout'
 import { useTimeFormat } from '../../hooks/useTimeFormat'
 import { usePeriodSwipe } from '../../hooks/usePeriodSwipe'
+import { useHouseholdNow } from '../../hooks/useHouseholdNow'
+import { useScrollToNow } from '../../hooks/useScrollToNow'
 import { PERIOD_ACTIONS } from '../../lib/calendar-swipe'
 import { resolveEventColor } from '../../lib/event-colors'
 import { isWeekend } from '../../lib/calendar-display'
@@ -52,6 +55,8 @@ interface DayViewProps {
   dimPast?: boolean
   shadeWeekends?: boolean
   householdTimezone?: string
+  /** Counts the presses of the Today button; a new value scrolls the grid to the current hour. */
+  todayRequest?: number
 }
 
 /** An event clipped to the rendered day. See WeekView for the same shape. */
@@ -61,14 +66,6 @@ interface DaySegment {
   height: number
   continuesBefore: boolean
   continuesAfter: boolean
-}
-
-function isSameDay(a: Date, b: Date): boolean {
-  return (
-    a.getFullYear() === b.getFullYear() &&
-    a.getMonth() === b.getMonth() &&
-    a.getDate() === b.getDate()
-  )
 }
 
 /** The event's colour; a repeating meal's swatch key is resolved in the current theme's `palette`. */
@@ -83,15 +80,6 @@ function formatDayHeader(date: Date): string {
     'July', 'August', 'September', 'October', 'November', 'December',
   ]
   return `${days[date.getDay()]}, ${months[date.getMonth()]} ${date.getDate()}`
-}
-
-/** Resolve an event's end. Falls back to +1h, and never lets end precede start. */
-function resolveEnd(event: CalendarEvent, start: Date): Date {
-  const end = event.end_time ? new Date(event.end_time) : new Date(start.getTime() + 3600000)
-  if (Number.isNaN(end.getTime()) || end.getTime() <= start.getTime()) {
-    return new Date(start.getTime() + 3600000)
-  }
-  return end
 }
 
 function computeOverlapLayout(
@@ -133,6 +121,7 @@ export default function DayView({
   dimPast = false,
   shadeWeekends = false,
   householdTimezone,
+  todayRequest,
 }: DayViewProps) {
   // Measured container width, so blocks stay correct inside a pane.
   const [containerWidth, onContainerLayout] = useLayoutWidth()
@@ -161,24 +150,8 @@ export default function DayView({
     [containerWidth, gutterWidth]
   )
   const memberFont = calendarFontSize(10, bp)
-  const scrollRef = useRef<ScrollView>(null)
-  const [currentTime, setCurrentTime] = useState(new Date())
-
-  useEffect(() => {
-    const now = new Date()
-    const scrollY = Math.max(0, now.getHours() * hourHeight - 100)
-    const timer = setTimeout(() => {
-      // Gone after unmount, and a test renderer's stand-in may not implement scrollTo.
-      const view = scrollRef.current
-      if (typeof view?.scrollTo === 'function') view.scrollTo({ y: scrollY, animated: false })
-    }, 100)
-    return () => clearTimeout(timer)
-  }, [hourHeight])
-
-  useEffect(() => {
-    const interval = setInterval(() => setCurrentTime(new Date()), 60000)
-    return () => clearInterval(interval)
-  }, [])
+  const scroll = useScrollToNow(hourHeight, todayRequest, householdTimezone)
+  const now = useHouseholdNow(householdTimezone)
 
   const navigateDay = useCallback(
     (delta: number) => {
@@ -227,7 +200,7 @@ export default function DayView({
         continue
       }
 
-      const end = resolveEnd(event, start)
+      const end = gridEnd(event, start)
       if (!(start < dayEnd && end > dayStart)) continue
 
       const segStart = start > dayStart ? start : dayStart
@@ -254,10 +227,12 @@ export default function DayView({
         )
       )
 
+      const height = Math.max(((endMinutes - startMinutes) / 60) * hourHeight, minBlockHeight)
       segments.push({
         event,
-        top: (startMinutes / 60) * hourHeight,
-        height: Math.max(((endMinutes - startMinutes) / 60) * hourHeight, minBlockHeight),
+        // Inside the grid, also in the last minutes of the day: what sticks out of it takes no taps.
+        top: Math.min((startMinutes / 60) * hourHeight, 24 * hourHeight - height),
+        height,
         continuesBefore: start < dayStart,
         continuesAfter: end > dayEnd,
       })
@@ -266,10 +241,9 @@ export default function DayView({
     return { allDayEvents: allDay, layoutEvents: computeOverlapLayout(segments) }
   }, [events, selectedDate, hourHeight, minBlockHeight])
 
-  const isToday = isSameDay(selectedDate, new Date())
-  const currentTimeTop = useMemo(() => {
-    return currentTime.getHours() * hourHeight + (currentTime.getMinutes() / 60) * hourHeight
-  }, [currentTime, hourHeight])
+  // The household's day and minute, as the events are its wall clock.
+  const isToday = formatDateForInput(selectedDate) === now.today
+  const currentTimeTop = (now.minute / 60) * hourHeight
 
   return (
     <View style={styles.container} onLayout={onContainerLayout} {...swipe.panHandlers}>
@@ -327,7 +301,14 @@ export default function DayView({
       )}
 
       {/* Time grid */}
-      <ScrollView ref={scrollRef} style={styles.scrollArea} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        ref={scroll.scrollRef}
+        onLayout={scroll.onLayout}
+        onContentSizeChange={scroll.onContentSizeChange}
+        onScrollBeginDrag={scroll.onScrollBeginDrag}
+        style={styles.scrollArea}
+        showsVerticalScrollIndicator={false}
+      >
         <View style={[styles.gridContainer, { height: totalHeight }]}>
           {/* Hour lines */}
           {Array.from({ length: 24 }, (_, hour) => (

@@ -5,7 +5,7 @@ import { TEXT_SCALE } from '../../lib/text-size';
 import { Ionicons } from '@expo/vector-icons';
 import { useAppTheme, withAlpha, type Palette } from '../../theme';
 import { useBreakpoint } from '../../hooks/useBreakpoint';
-import { cellLines, cellSentence, emptyCellLabel, type DishView } from '../../lib/meal-sheet';
+import { cellLines, cellSentence, emptyCellLabel, shrinksToOneLine, type DishView } from '../../lib/meal-sheet';
 import { filteredOutCellLabel } from '../../lib/meal-members';
 import type { AssignableMember } from '../../lib/member-assign';
 import { MemberAvatarStack } from '../household/MemberAvatarStack';
@@ -99,23 +99,32 @@ function MealCellComponent({
 
   return (
     <TouchableOpacity
-      style={[styles.cell, roomy && styles.cellRoomy, styles.filledCell, styles.stripe, { borderLeftColor: stripeColor }]}
+      style={[styles.cell, roomy ? styles.cellRoomy : styles.cellPhone, styles.filledCell, styles.stripe, { borderLeftColor: stripeColor }]}
       onPress={() => onOpenMeal(date, mealType)}
       accessibilityRole="button"
       accessibilityLabel={cellSentence(categoryName, dayLabel, dishes, (members ?? []).map((m) => m.name), repeats)}
       accessibilityHint="Opens the meal"
     >
-      {lines.map((title, i) => (
-        <View key={`${i}-${title}`} style={styles.line}>
-          {dishes[i]?.repeat ? (
-            // A dish from a repeating meal: the glyph, never colour alone (10.5); the sentence says it in words.
-            <Ionicons name="repeat" size={roomy ? 13 : 11} color={colors.successText} testID="meal-cell-repeat" />
-          ) : null}
-          <Text maxTextScale={cap} style={[styles.mealTitle, roomy && styles.textRoomy]} numberOfLines={roomy && lines.length > 1 ? 1 : 2}>
-            {title}
-          </Text>
-        </View>
-      ))}
+      {lines.map((title, i) => {
+        // A phone's column is narrow: a short single word gets smaller rather than broken in the middle.
+        const oneWord = !roomy && shrinksToOneLine(title);
+        return (
+          <View key={`${i}-${title}`} style={styles.line}>
+            {dishes[i]?.repeat ? (
+              // A dish from a repeating meal: the glyph, never colour alone (10.5); the sentence says it in words.
+              <Ionicons name="repeat" size={roomy ? 13 : 11} color={colors.successText} testID="meal-cell-repeat" />
+            ) : null}
+            <Text
+              maxTextScale={cap}
+              style={[styles.mealTitle, roomy && styles.textRoomy]}
+              numberOfLines={oneWord || (roomy && lines.length > 1) ? 1 : 2}
+              adjustsFontSizeToFit={oneWord || undefined}
+            >
+              {title}
+            </Text>
+          </View>
+        );
+      })}
       {moreText ? (
         <View style={roomy ? undefined : styles.countBadge}>
           <Text maxTextScale={cap} style={roomy ? styles.moreText : styles.countText} numberOfLines={1}>
@@ -154,6 +163,10 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
     marginHorizontal: 4,
     justifyContent: 'center',
     alignItems: 'center',
+  },
+  // A phone's four columns are about 80pt: less padding at the sides leaves room for a word.
+  cellPhone: {
+    paddingHorizontal: 4,
   },
   // Low enough that seven rows fit a 1024x768 iPad; the rows grow where there is room (app/(tabs)/meals).
   cellRoomy: {

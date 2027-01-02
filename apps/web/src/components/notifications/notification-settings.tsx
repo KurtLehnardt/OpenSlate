@@ -94,6 +94,7 @@ export function NotificationSettings({
       } else {
         toast.success('Push notifications enabled')
       }
+      return !result.error
     },
     onUnsubscribe: async (endpoint) => {
       const result = await deletePushSubscription(endpoint)

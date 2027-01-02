@@ -10,6 +10,7 @@ import { afterMidnight,
   WEEK_START_CHOICES,
   calendarWeekStart,
   isWeekend,
+  monthOf,
   mealWeekStart,
   midWeek,
   orderedWeekdays,
@@ -126,42 +127,35 @@ describe('the setting', () => {
 })
 
 describe('afterMidnight', () => {
-  const day = (m: number, d: number) => new Date(2026, m - 1, d, 0, 0, 1)
-  const shown = (selected: Date, month = selected, week = selected) => ({ selected, month, week })
+  const shown = (selected: string, month = monthOf(selected), week = selected) => ({ selected, month, week })
 
   it('moves what showed today on to the new today', () => {
-    const next = afterMidnight(shown(day(12, 5)), '2026-12-05', day(12, 6), 0)
-    expect(next.selected).toEqual(day(12, 6))
-    expect(next.week).toEqual(day(12, 6))
-    // Still December: the month is the same object, so nothing is read again.
-    expect(next.month).toEqual(day(12, 5))
+    expect(afterMidnight(shown('2026-12-05'), '2026-12-05', '2026-12-06', 0)).toEqual(shown('2026-12-06'))
   })
 
   it('takes the month along over a month end, when it showed today', () => {
-    expect(afterMidnight(shown(day(11, 30)), '2026-11-30', day(12, 1), 0).month).toEqual(new Date(2026, 11, 1))
-    expect(afterMidnight(shown(day(11, 30), day(10, 1)), '2026-11-30', day(12, 1), 0).month).toEqual(day(10, 1))
+    expect(afterMidnight(shown('2026-11-30'), '2026-11-30', '2026-12-01', 0).month).toBe('2026-12')
+    expect(afterMidnight(shown('2026-11-30', '2026-10'), '2026-11-30', '2026-12-01', 0).month).toBe('2026-10')
   })
 
   it('leaves a chosen day, and the month it is in', () => {
-    const chosen = shown(day(11, 12), day(11, 30), day(11, 30))
-    const next = afterMidnight(chosen, '2026-11-30', day(12, 1), 0)
-    expect(next.selected).toBe(chosen.selected)
-    expect(next.month).toBe(chosen.month)
+    const next = afterMidnight(shown('2026-11-12', '2026-11', '2026-11-30'), '2026-11-30', '2026-12-01', 0)
+    expect([next.selected, next.month]).toEqual(['2026-11-12', '2026-11'])
   })
 
-  it('leaves the kept day and its month, also when it was today; a different selection follows again', () => {
-    const chosen = shown(day(11, 30))
-    const next = afterMidnight(chosen, '2026-11-30', day(12, 1), 0, chosen.selected)
-    expect(next.selected).toBe(chosen.selected)
-    expect(next.month).toBe(chosen.month)
-    expect(afterMidnight(shown(day(11, 30)), '2026-11-30', day(12, 1), 0, chosen.selected).selected).toEqual(day(12, 1))
+  it('leaves the kept day and its month, also when it was today; another selection follows', () => {
+    const next = afterMidnight(shown('2026-11-30'), '2026-11-30', '2026-12-01', 0, '2026-11-30')
+    expect([next.selected, next.month]).toEqual(['2026-11-30', '2026-11'])
+    expect(afterMidnight(shown('2026-11-30'), '2026-11-30', '2026-12-01', 0, '2026-11-29').selected).toBe('2026-12-01')
   })
 
   it('leaves a week that did not show today; follows one that did, over its end', () => {
-    // Saturday 5 December to Sunday 6: a new week from Sunday, the same week from Monday.
-    const other = shown(day(12, 5), day(12, 5), day(12, 20))
-    expect(afterMidnight(other, '2026-12-05', day(12, 6), 0).week).toBe(other.week)
-    const earlier = shown(day(12, 20), day(12, 5), day(12, 1))
-    expect(afterMidnight(earlier, '2026-12-05', day(12, 6), 0).week).toEqual(day(12, 6))
+    // Saturday 5 December to Sunday 6.
+    expect(afterMidnight(shown('2026-12-05', '2026-12', '2026-12-20'), '2026-12-05', '2026-12-06', 0).week).toBe('2026-12-20')
+    expect(afterMidnight(shown('2026-12-20', '2026-12', '2026-12-01'), '2026-12-05', '2026-12-06', 0).week).toBe('2026-12-06')
+  })
+
+  it('goes back too: the household moved to a zone where it is still yesterday', () => {
+    expect(afterMidnight(shown('2026-12-01'), '2026-12-01', '2026-11-30', 0)).toEqual(shown('2026-11-30'))
   })
 })

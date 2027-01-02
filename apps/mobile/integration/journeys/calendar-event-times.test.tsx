@@ -436,6 +436,24 @@ it.each([
   expect(stored(app, 'Old')).toEqual({ start_time, end_time })
 })
 
+it.each([
+  ['a trip', { start_time: '2026-12-30T00:00:00', end_time: '2027-01-02T23:59:59', all_day: true }, 'Wednesday, December 30, 2026 to Saturday, January 2, 2027', 'All Day'],
+  ['a camp', { start_time: '2026-12-04T18:00:00', end_time: '2026-12-06T11:00:00' }, 'Friday, December 4, 2026 to Sunday, December 6, 2026', '6:00 PM to Sunday, December 6, 2026, 11:00 AM'],
+  ['a party over midnight', { start_time: '2026-12-05T22:00:00', end_time: '2026-12-06T01:00:00' }, 'Saturday, December 5, 2026 to Sunday, December 6, 2026', '10:00 PM to Sunday, December 6, 2026, 1:00 AM'],
+  // What is on one day reads as before.
+  ['a film until midnight', { start_time: '2026-12-05T22:00:00', end_time: '2026-12-06T00:00:00' }, 'Saturday, December 5, 2026', '10:00 PM - 12:00 AM'],
+  ['a lesson', { start_time: '2026-12-05T10:00:00', end_time: '2026-12-05T11:00:00' }, 'Saturday, December 5, 2026', '10:00 AM - 11:00 AM'],
+  ['a birthday', { start_time: '2026-12-05T00:00:00', end_time: '2026-12-05T23:59:59', all_day: true }, 'Saturday, December 5, 2026', 'All Day'],
+])('the event screen names the days of %s', async (title, times, date, time) => {
+  const app = await renderApp({ seed: 'household' })
+  const [{ id: household_id }] = app.db.all<{ id: string }>('SELECT id FROM households')
+  const event = await (await app.repos()).events.create({ household_id, title, ...times, memberIds: [] })
+  await app.waitForIdle()
+  await app.navigate(`/event/${event.id}`)
+  const under = (label: string) => app.screen.getByText(label).nextElementSibling!.textContent
+  expect([under('Date'), under('Time')]).toEqual([date, time])
+})
+
 /** A weekly event on Thursdays from 3 December, 9 PM to 10 PM, opened on one of its days. */
 async function weekly(app: App, rule: string, day: string) {
   const [{ id: household_id }] = app.db.all<{ id: string }>('SELECT id FROM households')

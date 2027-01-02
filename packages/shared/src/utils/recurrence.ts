@@ -1,5 +1,5 @@
-import { RRule } from 'rrule'
 import type { Event } from '../types/database'
+import { ruleDates, ruleInWords } from './rule-dates'
 
 export interface RecurrenceEventInstance {
   /** The parent event data */
@@ -42,16 +42,7 @@ export function expandRecurringEvents(
         ? new Date(event.end_time).getTime() - eventStart.getTime()
         : 0
 
-      const rule = RRule.fromString(event.recurrence_rule)
-      // Override dtstart to use the event's start time
-      const ruleWithStart = new RRule({
-        ...rule.origOptions,
-        dtstart: eventStart,
-      })
-
-      const occurrences = ruleWithStart.between(rangeStart, rangeEnd, true)
-
-      for (const occurrence of occurrences) {
+      for (const occurrence of ruleDates(event.recurrence_rule, eventStart, rangeStart, rangeEnd)) {
         instances.push({
           event,
           instanceStart: occurrence,
@@ -62,7 +53,7 @@ export function expandRecurringEvents(
         })
       }
     } catch {
-      // If RRULE parsing fails, treat as non-recurring
+      // A rule that cannot be read or used (rule-dates.ts): treat as non-recurring
       instances.push({
         event,
         instanceStart: new Date(event.start_time),
@@ -112,8 +103,7 @@ export function buildRRule(options: {
  */
 export function describeRecurrence(rruleStr: string): string {
   try {
-    const rule = RRule.fromString(rruleStr)
-    return rule.toText()
+    return ruleInWords(rruleStr)
   } catch {
     return 'Custom recurrence'
   }

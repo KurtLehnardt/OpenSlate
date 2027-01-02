@@ -32,7 +32,7 @@ export function RewardIconBadge({ icon, size = 80 }: { icon: RewardIcon; size?: 
 /**
  * A reward's picture by kind: icon in a tinted circle, a picture from the
  * documents folder (resolved now, because that path changes between installs),
- * an older web address, or the default star. A missing or unreadable picture
+ * or the default star. A missing or unreadable picture
  * falls back to the star, except that while household sharing is on a picture
  * whose file is on another device shows a labelled placeholder (lib/picture-elsewhere.ts).
  */
@@ -51,11 +51,10 @@ function RewardImageComponent({ value, size = 80, label }: RewardImageProps) {
     return <PictureElsewhere style={{ width: size, height: size }} compact={size < 64} label={shared.state ? FILE_STATE_LABELS[shared.state] : undefined} />
   }
 
-  const uri = parsed.kind === 'file' ? fileUri : parsed.kind === 'url' ? parsed.url : null
-  if (uri && !failed) {
+  if (fileUri && !failed) {
     return (
       <Image
-        source={{ uri }}
+        source={{ uri: fileUri }}
         style={{ width: size, height: size, borderRadius: 8 }}
         accessibilityLabel={label}
         onError={() => setFailed(true)}

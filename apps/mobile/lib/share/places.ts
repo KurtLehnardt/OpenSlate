@@ -65,7 +65,7 @@ export interface SharedPlace {
  * somewhere in the app (hooks/useUnsavedInput.ts).
  */
 export function sharedPlace(screens: readonly string[], idle: boolean, unsaved: boolean): SharedPlace {
-  const replace = idle && Object.values(SHARED_SCREENS).includes(`/${screens.at(-1)}`)
+  const replace = idle && SHARED_SCREENS.some((screen) => screen === `/${screens.at(-1)}`)
   const under = replace ? screens.slice(0, -1) : screens
   if (under.length === 0 || under.some((screen) => LEFT_ALONE.includes(screen) || !Object.hasOwn(SCREENS, screen))) return { may: 'wait', replace }
   return { may: !unsaved && under.every(mayBeCovered) ? 'open' : 'ask', replace }

@@ -6,6 +6,11 @@ export const readTextLabel = (by: Receiver): string => `Read the text with ${rea
 export const readPhotoLabel = (by: Receiver): string => `Read a photo with ${readerName(by)}`
 export const SERVICE_HINT = 'This can also find chores and things to buy, and read schedules that the app reads poorly.'
 export const readingDocumentText = (by: Receiver): string => `${readerName(by)} is reading. This can take up to a minute.`
+/** After a shared text was searched without the service. `missing`: the service could find more, but is not there to be asked. */
+export const noEventsText = (missing: boolean): string =>
+  missing
+    ? 'No events were found. Finding chores and list items needs AI, which a parent can set up in Settings.'
+    : 'No events were found. Each one needs a date, and a time or a title on the same line.'
 /** When there is nothing to review. `dropped`: how many were found, but were not valid. */
 export const nothingFoundText = (by: Receiver, dropped: number): string =>
   dropped === 0

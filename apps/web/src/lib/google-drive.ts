@@ -101,7 +101,7 @@ export async function listGoogleDocs(accessToken: string, pageToken?: string) {
 
 export async function exportGoogleDocAsText(accessToken: string, docId: string): Promise<string> {
   const res = await fetch(
-    `https://www.googleapis.com/drive/v3/files/${docId}/export?mimeType=text/plain`,
+    `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(docId)}/export?mimeType=text/plain`,
     { headers: { Authorization: `Bearer ${accessToken}` } }
   )
   if (!res.ok) throw new Error('Failed to export Google Doc')

@@ -30,8 +30,11 @@ import { SendPhotoSheets } from '../../components/ai/SendPhotoSheets'
 import { ExtraRow } from '../../components/event-import/ExtraRow'
 import EventForm from '../../components/events/EventForm'
 import { ReviewRow } from '../../components/event-import/ReviewRow'
-import { discardPagePhotos, openAppSettings } from '../../components/recipes/importPhoto'
-import { pdfReadingAvailable, pickDocumentPhoto, pickPdfText, pickPhotoText, type PickedText } from '../../components/event-import/pickers'
+import { discardPagePhotos, openAppSettings, openPhotoPages } from '../../components/recipes/importPhoto'
+import { ImportSwitch } from '../../components/share/ImportSwitch'
+import { pdfReadingAvailable, pickDocumentPhoto, pickPdfText, pickPhotoText, readCalendarText, readPdfText, type PickedText } from '../../components/event-import/pickers'
+import { useSharedItem } from '../../hooks/useSharedItem'
+import { aiInThisBuild } from '../../lib/ai/build'
 import { suggestionsFrom } from '../../lib/ai/extract'
 import { getRepos } from '../../lib/db/client'
 import { householdTodayKey } from '../../lib/dates'
@@ -40,30 +43,40 @@ import { expandEventRows } from '../../lib/recurrence'
 import { LOCAL_TARGET } from '../../lib/external-calendar/device/constants'
 import { createDeviceEvent, deleteDeviceEvent, type DeviceEventInput } from '../../lib/external-calendar/device/write'
 import { targetLabel } from '../../lib/external-calendar/device/targets'
-import { parseWallClock } from '../../lib/wallclock'
+import { deviceTimeZone, parseWallClock } from '../../lib/wallclock'
 import { toggleMemberId } from '../../lib/member-assign'
 import { parseEvents } from '../../lib/event-import/parse'
 import { addBatch, undoBatch, type AddDeps, type CreatedRef } from '../../lib/event-import/add-batch'
 import { candidateDays, deviceEventToExisting, loadExistingKeys } from '../../lib/event-import/existing'
 import {
-  applyExisting, canAdd as canAddNow, daysWithEdited, itemsFromCandidates, selectedItems, setAllChecked, toggleItem, updateItemValues,
+  applyExisting, canAdd as canAddNow, daysWithEdited, itemsFromCandidates, keptExdates, selectedItems, setAllChecked, toggleItem, updateItemValues,
   type ExistingEvent, type ReviewItem, type ReviewValues,
 } from '../../lib/event-import/review'
 import {
   addAllLabel, addExtras, countWords, renameExtra, reviewOfSuggestions, selectedExtras, setAllExtras, toggleExtra, undoExtras,
   type ExtraItem, type ExtraRef,
 } from '../../lib/event-import/extras'
-import { SERVICE_HINT, foundNotes, nothingFoundText, readPhotoLabel, readTextLabel, readingDocumentText } from '../../lib/event-import/service-words'
+import { CALENDAR_UNREADABLE, readCalendarFile, type CalendarFile } from '../../lib/event-import/calendar-file'
+import { SERVICE_HINT, foundNotes, noEventsText, nothingFoundText, readPhotoLabel, readTextLabel, readingDocumentText } from '../../lib/event-import/service-words'
 import type { SkippedLine } from '../../lib/event-import/types'
 import { GROCERIES_LIST_NAME } from '../../lib/list-types'
 import { resolveTargetListId } from '../../lib/meal-plan/review'
 import { resolveMealPlanSettings } from '../../lib/meal-plan/settings'
 import type { PhotoSource } from '../../lib/recipe-import/photo-flow'
+import type { AppliedPages } from '../../lib/recipe-import/photo-pages'
 import { endedText, readerName } from '../../lib/recipe-import/service-words'
+import type { PickedPicture } from '../../lib/media-limits'
+import type { SharedContents } from '../../lib/share/item'
+import { moveContent, type MovedContent } from '../../lib/share/move'
 
 type Phase = 'source' | 'review' | 'added'
 
 const MAX_SKIPPED_SHOWN = 8
+/** Enough for the screen to draw once. */
+const BUSY_SHOWN_MS = 50
+
+const KINDS = ['text', 'pdf', 'calendar'] as const
+type Arrived = SharedContents[(typeof KINDS)[number]] | MovedContent
 
 /**
  * Import events (Calendar "+" menu). The text of a photo, a PDF or a paste is
@@ -76,6 +89,9 @@ const MAX_SKIPPED_SHOWN = 8
  * instead. A parent sees and approves each one (hooks/useSendDocument.ts).
  * Its suggestions, which can be chores and list items too, come to the same
  * review, and there nothing is ticked until the person ticks it.
+ *
+ * A calendar file, a PDF or a text that was shared from another app is read by
+ * itself, on the device. It goes to the service only with the same taps.
  */
 export default function ImportEventsScreen() {
   const router = useRouter()
@@ -111,9 +127,18 @@ export default function ImportEventsScreen() {
   const [listId, setListId] = useState<string | null>(null)
   /** Whether the review shows what the AI service found, or what the app found itself. */
   const [byService, setByService] = useState(false)
+  /** The person corrected something in the review. */
+  const edited = useRef(false)
   const provider = useDocumentProvider()
   const { question, preparing, asking, sendText, sendPhoto, answer, hide } = useSendDocument()
   const editorVisible = usePresented(editingId !== null)
+  /** Shared pictures that the recipe import has read, so that the service can be asked about them, and the way back keeps them. */
+  const [pages] = useState(() => openPhotoPages())
+  const applied = useRef<AppliedPages | null>(null)
+  /** A calendar file was shared. It is no recipe, and there is no text to go back to. */
+  const [fromCalendar, setFromCalendar] = useState(false)
+  const now = useRef({ phase, text })
+  now.current = { phase, text }
 
   const mounted = useRef(true)
   const running = useRef(false)
@@ -125,17 +150,25 @@ export default function ImportEventsScreen() {
     () => () => {
       mounted.current = false
       service.current?.abort()
+      pages.close()
     },
-    []
+    [pages]
   )
   useEffect(() => {
     const app = AppState.addEventListener('change', (next) => {
-      if (next !== 'background' || !service.current) return
+      if (next !== 'background') return
+      pages.discardRead()
+      if (!service.current) return
       if (sent.current) setMessage(endedText('background'))
       service.current.abort()
     })
     return () => app.remove()
-  }, [])
+  }, [pages])
+  // The pictures of the pages are here only for the service.
+  const noPhotoService = provider.known && provider.photo === null
+  useEffect(() => {
+    if (noPhotoService) pages.discardRead()
+  }, [noPhotoService, pages])
   const askingText = preparing ? PREPARING_PHOTOS : asking && readingDocumentText(asking)
   useAnnounce(askingText)
 
@@ -202,12 +235,18 @@ export default function ImportEventsScreen() {
 
   // ---- Finding events ----
 
-  const findEvents = useCallback(async () => {
-    if (running.current || text.trim() === '' || !household?.id) return
+  /** `alone`: nobody tapped. When nothing is found, the text stays in front with a sentence. */
+  const find = async (words: string, pageNote: string | null, alone = false) => {
+    if (running.current || words.trim() === '' || !household?.id) return
     running.current = true
     setBusy(true)
     try {
-      const parsed = parseEvents(text, householdTodayKey(tz))
+      const parsed = parseEvents(words, householdTodayKey(tz))
+      if (alone && parsed.candidates.length === 0) {
+        setMessage(noEventsText(aiInThisBuild() && !provider.text))
+        return
+      }
+      edited.current = false
       // The duplicate check runs in the effect below, so it also runs again when the calendar to add to changes.
       setExisting(new Set())
       setDays(candidateDays(parsed.candidates))
@@ -215,13 +254,118 @@ export default function ImportEventsScreen() {
       setExtras([])
       setByService(false)
       setSkipped(parsed.skipped)
-      setNotes(sourceNote ? [...parsed.notes, sourceNote] : parsed.notes)
+      setNotes(pageNote ? [...parsed.notes, pageNote] : parsed.notes)
       setPhase('review')
     } finally {
       running.current = false
       if (mounted.current) setBusy(false)
     }
-  }, [text, household?.id, tz, sourceNote])
+  }
+  const findEvents = () => find(text, sourceNote)
+
+  // ---- What was shared from another app ----
+
+  const showCalendar = async (words: string | null) => {
+    running.current = true
+    setBusy(true)
+    let file: CalendarFile | null = null
+    try {
+      // A large file holds the screen while it is read, so the screen says first that it reads.
+      await new Promise((resolve) => setTimeout(resolve, BUSY_SHOWN_MS))
+      if (words !== null) file = readCalendarFile(words, householdTodayKey(tz), tz ?? deviceTimeZone())
+    } finally {
+      running.current = false
+      if (mounted.current) setBusy(false)
+    }
+    if (!mounted.current) return
+    if (file?.kind !== 'events') {
+      setMessage(file?.message ?? CALENDAR_UNREADABLE)
+      return
+    }
+    edited.current = false
+    setExisting(new Set())
+    setDays(file.days)
+    setItems(file.items)
+    setExtras([])
+    setByService(false)
+    setSkipped([])
+    setNotes(file.notes)
+    setPhase('review')
+  }
+
+  /** As they are in the newest render: the household and the service can be known later than what arrived. */
+  const next = useRef({ find, showCalendar })
+  next.current = { find, showCalendar }
+
+  /** Reads what arrived, and returns what comes next when the screen stands still. */
+  const receive = async (content: Arrived): Promise<(() => unknown) | null> => {
+    // The screen can have shown an item before, which came to nothing.
+    setMessage(null)
+    setSourceNote(null)
+    setFromCalendar(content.kind === 'calendar')
+    if (content.kind === 'calendar') {
+      const words = 'text' in content ? content.text : await readCalendarText(content.file)
+      return () => next.current.showCalendar(words)
+    }
+    let words = content.text ?? ''
+    if (content.kind === 'moved') {
+      pages.adopt(content.pages)
+      applied.current = content.applied
+    }
+    setText(words)
+    let pageNote: string | null = null
+    if (content.kind === 'pdf') {
+      const read = await readPdfText({ uri: content.file, mimeType: 'application/pdf' })
+      if (!mounted.current) return null
+      if (read.kind !== 'text') {
+        setMessage(read.kind === 'cancelled' ? null : read.message)
+        return null
+      }
+      words = [words, read.text].filter(Boolean).join('\n\n\n')
+      pageNote = read.note ?? null
+      setText(words)
+      setSourceNote(pageNote)
+    }
+    // Whoever changed the text or went on meanwhile goes on alone.
+    return () => (now.current.phase === 'source' && now.current.text === words ? next.current.find(words, pageNote, true) : undefined)
+  }
+
+  const arriving = useRef<Promise<(() => unknown) | null> | null>(null)
+  const shared = useSharedItem(KINDS, {
+    arrived: (content) => {
+      running.current = true
+      setBusy(true)
+      arriving.current = receive(content).finally(() => {
+        running.current = false
+        if (mounted.current) setBusy(false)
+      })
+    },
+    settled: async () => {
+      const goOn = await arriving.current
+      if (mounted.current) goOn?.()
+    },
+    // The text of a PDF or of a picture is nowhere else, and neither are the events of a calendar file.
+    unchanged: (content) => phase === 'source' && text === (content.kind === 'text' ? content.text : ''),
+    running: () => running.current,
+  })
+
+  /** The switch. Only the text goes along, so it asks first when the review holds more than can be found in it again. */
+  const switchToRecipe = () => {
+    if (phase !== 'review' || !(edited.current || byService)) {
+      toRecipe()
+      return
+    }
+    Alert.alert(edited.current ? 'Discard your changes?' : 'Discard what was found?', 'The recipe import gets only the text.', [
+      { text: 'Keep editing', style: 'cancel' },
+      { text: 'Discard', style: 'destructive', onPress: () => !running.current && mounted.current && toRecipe() },
+    ])
+  }
+  const toRecipe = () => {
+    const given = pages.release()
+    const pathname = given.length > 0 ? '/recipe/import-photo' : '/recipe/import'
+    router.replace({ pathname, params: { shared: moveContent({ text, pages: given, applied: applied.current }) } })
+  }
+  const importSwitch = shared && !fromCalendar ? <ImportSwitch side="events" disabled={busy} onSwitch={switchToRecipe} /> : null
 
   // ---- Asking the AI service ----
 
@@ -243,6 +387,7 @@ export default function ImportEventsScreen() {
         setMessage(nothingFoundText(result.by, found.dropped))
         return
       }
+      edited.current = false
       setExisting(new Set())
       setDays(review.days)
       setItems(review.items)
@@ -260,9 +405,11 @@ export default function ImportEventsScreen() {
 
   const askAboutText = () => void askService((signal) => sendText(text, signal), sourceNote ? [sourceNote] : [])
 
-  const askAboutPhoto = (source: PhotoSource) =>
+  /** A shared picture stays until the screen closes or the app goes to the background. A chosen one is deleted at once. */
+  const askAboutPhoto = (source: PhotoSource | PickedPicture) =>
     void askService(async (signal) => {
-      const picked = await pickDocumentPhoto(source)
+      const own = typeof source === 'string'
+      const picked = own ? await pickDocumentPhoto(source) : { kind: 'picked' as const, photo: source }
       if (picked.kind !== 'picked') {
         if (picked.kind === 'cancelled') return { kind: 'stopped' }
         if (mounted.current) setCameraDenied(picked.kind === 'denied')
@@ -271,16 +418,19 @@ export default function ImportEventsScreen() {
       try {
         return await sendPhoto(picked.photo, signal)
       } finally {
-        discardPagePhotos([picked.photo])
+        if (own) discardPagePhotos([picked.photo])
       }
     })
 
-  const choosePhotoSource = (label: string) =>
+  const choosePhotoSource = (label: string) => {
+    const there = pages.get().flatMap(({ uri, width, height }) => (uri === null ? [] : [{ uri, width, height }]))
     Alert.alert(label, undefined, [
+      ...there.map((photo, i) => ({ text: there.length === 1 ? 'Shared photo' : `Shared photo ${i + 1}`, onPress: () => askAboutPhoto(photo) })),
       { text: 'Take photo', onPress: () => askAboutPhoto('camera') },
       { text: 'Choose photo', onPress: () => askAboutPhoto('library') },
       { text: 'Cancel', style: 'cancel' },
     ])
+  }
 
   const stopService = () => {
     if (sent.current) setMessage(endedText('cancel'))
@@ -325,21 +475,27 @@ export default function ImportEventsScreen() {
 
   const onToggle = useCallback((id: string) => setItems((prev) => toggleItem(prev, id)), [])
   const onTitle = useCallback(
-    (id: string, title: string) =>
+    (id: string, title: string) => {
+      edited.current = true
       setItems((prev) => {
         const it = prev.find((p) => p.id === id)
         return it ? updateItemValues(prev, id, { ...it.values, title }, existing) : prev
-      }),
+      })
+    },
     [existing]
   )
   const onFormSave = useCallback(
     (values: Record<string, unknown>) => {
       if (editingId === null) return
+      edited.current = true
       const id = editingId
       // The form reports "None" as no value; 0 keeps that choice from being replaced by the Settings reminder later.
       const saved = { ...(values as unknown as ReviewValues) }
       saved.reminder_minutes = saved.reminder_minutes ?? 0
-      setItems((prev) => updateItemValues(prev, id, saved, existing))
+      setItems((prev) => {
+        const before = prev.find((p) => p.id === id)
+        return updateItemValues(prev, id, before ? { ...saved, exdates: keptExdates(before.values, saved) } : saved, existing)
+      })
       // A date changed in the form may be on a day the duplicate check has not read yet.
       setDays((prev) => daysWithEdited(prev, saved))
       setEditingId(null)
@@ -365,13 +521,17 @@ export default function ImportEventsScreen() {
         return (await getRepos()).tx(async (r) => {
           const ids: string[] = []
           for (const values of list) {
-            ids.push(await createEvent(r, householdId, eventFieldsFromForm(values as unknown as Record<string, unknown>)))
+            const id = await createEvent(r, householdId, eventFieldsFromForm(values as unknown as Record<string, unknown>))
+            if (values.exdates?.length) await r.events.update(id, { exdates: values.exdates })
+            ids.push(id)
           }
           return ids
         })
       },
       createDevice: async (calendarId, values) => {
         if (!tz) throw new Error('The household time zone is not known yet.')
+        // EventKit would show the days that the file leaves out.
+        if (values.exdates?.length) throw new Error('It leaves out some days, which only the OpenSlate calendar can do.')
         return createDeviceEvent(calendarId, values as unknown as DeviceEventInput, tz)
       },
       deleteLocal: async (id) => deleteEvent(await getRepos(), { id }),
@@ -492,6 +652,7 @@ export default function ImportEventsScreen() {
       <View style={styles.container}>
         {header}
         <ScrollView contentContainerStyle={[contentStyle, styles.content]} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets>
+          {importSwitch}
           <Text style={styles.help}>
             Choose a photo or a PDF of a school calendar, a team schedule or an invitation, or paste an email. You check
             every event before anything is added.
@@ -635,13 +796,17 @@ export default function ImportEventsScreen() {
 
   const listHeader =
     foundCount === 0 ? (
-      <Text style={styles.message} accessibilityLiveRegion="polite">
-        {byService
-          ? 'Nothing was found that can be added.'
-          : 'No events were found. Go back and check the text: each event needs a date, and a time or a title on the same line.'}
-      </Text>
+      <View>
+        {importSwitch}
+        <Text style={styles.message} accessibilityLiveRegion="polite">
+          {byService
+            ? 'Nothing was found that can be added.'
+            : 'No events were found. Go back and check the text: each event needs a date, and a time or a title on the same line.'}
+        </Text>
+      </View>
     ) : (
       <View>
+        {importSwitch}
         {notes.map((n) => (
           <Text key={n} style={styles.message}>
             {n}
@@ -764,16 +929,18 @@ export default function ImportEventsScreen() {
       ) : null}
 
       <View style={styles.buttons}>
-        <TouchableOpacity
-          style={[styles.sourceButton, { borderColor: accent }, busy && styles.disabled]}
-          onPress={() => setPhase('source')}
-          disabled={busy}
-          accessibilityRole="button"
-          accessibilityLabel="Back to the text"
-          accessibilityState={{ disabled: busy }}
-        >
-          <Text style={[styles.sourceButtonText, { color: accent }]}>Back to the text</Text>
-        </TouchableOpacity>
+        {fromCalendar && text === '' ? null : (
+          <TouchableOpacity
+            style={[styles.sourceButton, { borderColor: accent }, busy && styles.disabled]}
+            onPress={() => setPhase('source')}
+            disabled={busy}
+            accessibilityRole="button"
+            accessibilityLabel="Back to the text"
+            accessibilityState={{ disabled: busy }}
+          >
+            <Text style={[styles.sourceButtonText, { color: accent }]}>Back to the text</Text>
+          </TouchableOpacity>
+        )}
         <TouchableOpacity
           style={[styles.primaryInline, { backgroundColor: canAdd ? accent : colors.surfaceSecondary }]}
           onPress={() => void add()}
@@ -815,6 +982,7 @@ export default function ImportEventsScreen() {
           {editing ? (
             <EventForm
               initialValues={editing.values}
+              householdTimezone={timezone}
               defaultCalendarId={chosenCalendar}
               fixedCalendar={deviceTarget && chosenTarget ? { name: chosenTarget.label, sourceName: chosenTarget.sourceName } : undefined}
               members={deviceTarget ? [] : members.map((m) => ({ id: m.id, name: m.name, color: m.color, avatar_url: m.avatar_url }))}

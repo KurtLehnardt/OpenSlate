@@ -3,6 +3,7 @@
 import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
+import { isPushServiceEndpoint } from '@/lib/push-endpoint'
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -34,6 +35,9 @@ export async function savePushSubscription(formData: FormData) {
 
   if (!endpoint || !p256dh || !auth || !householdId) {
     return { error: 'Missing required fields' }
+  }
+  if (!isPushServiceEndpoint(endpoint)) {
+    return { error: 'The push service of this browser is not supported' }
   }
 
   // Derive member ID from authenticated user — never trust client-supplied memberId

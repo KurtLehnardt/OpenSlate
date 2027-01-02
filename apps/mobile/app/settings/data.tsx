@@ -29,7 +29,8 @@ import { deleteFileQuietly, writeCacheFile } from '../../lib/backup/cache-files'
 import { estimatePhotoBackup, formatBytes, type PhotoEstimate } from '../../lib/backup/archive'
 import { INCLUDE_PHOTOS_HINT, getIncludePhotos, setIncludePhotos } from '../../lib/backup/include-photos'
 import { currentBackupJob, subscribeBackupJob } from '../../lib/backup/busy'
-import { showAdminControls } from '../../lib/pin-guard'
+import { hasPinOrUnknown } from '../../lib/pin'
+import { hasAdminAccessNow, requireAdminAccess, showAdminControls } from '../../lib/pin-guard'
 import { usePinSet } from '../../hooks/useAdminGate'
 import { logError } from '../../lib/logger'
 import { resetKrogerClient, sendGuard } from '../../components/grocery/krogerRuntime'
@@ -43,8 +44,8 @@ import { useHouseholdSyncFlags } from '../../hooks/useHouseholdSyncFlags'
 type Busy = null | 'backup' | 'restore' | 'erase' | 'join'
 
 /**
- * Backup & Restore. "Back up now" is open to every profile (it changes
- * nothing). Restore and erase are gated in lib/backup/flows: by the parental
+ * Backup & Restore. "Back up now" is open to every profile, after the parental
+ * PIN when one is set. Restore and erase are gated in lib/backup/flows: by the
  * PIN when one is set (any profile), else by an admin profile, re-checked
  * right before writing, so a deep link here from a child profile cannot act.
  */
@@ -166,6 +167,9 @@ export default function DataSettingsScreen() {
     try {
       await backupFlow({
         alert: appUi.alert,
+        isPinSet: hasPinOrUnknown,
+        requestPin: (title) => requireAdminAccess(title),
+        hasAdminAccessNow: () => hasAdminAccessNow(),
         getDb,
         appVersion,
         now: () => new Date(),

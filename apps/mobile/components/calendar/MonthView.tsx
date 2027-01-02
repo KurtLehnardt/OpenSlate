@@ -1,4 +1,5 @@
 import React, { memo, useEffect, useMemo, useCallback, useRef, useState } from 'react'
+import { formatDateForInput } from '@skylite/shared'
 import {
   View,
   TouchableOpacity,
@@ -32,8 +33,8 @@ import {
   monthFitRows,
   monthRowHeight,
   monthRowMinHeight,
-  toHouseholdDate as toHouseholdDateIn,
 } from '../../lib/calendar-layout'
+import { eventDays, isOnDay } from '../../lib/event-days'
 import { resolveEventColor } from '../../lib/event-colors'
 import { CALENDAR_WEEK_START, isWeekend, orderedWeekdays, weekColumn, type WeekStartDay } from '../../lib/calendar-display'
 import { usePastEvents } from '../../hooks/usePastEvents'
@@ -96,10 +97,8 @@ interface MonthViewProps {
   shadeWeekends?: boolean
 }
 
-interface Cell {
-  day: number | null
-  date: Date | null
-}
+/** A day of the grid, or null for a blank before the first and after the last. `key` is its 'YYYY-MM-DD'. */
+type Cell = { day: number; key: string } | null
 
 /** A multi-day event clipped to one week row, placed in a non-overlapping lane. */
 interface RowBar {
@@ -115,14 +114,6 @@ function getDaysInMonth(year: number, month: number): number {
   return new Date(year, month + 1, 0).getDate()
 }
 
-function isSameDay(a: Date, b: Date): boolean {
-  return (
-    a.getFullYear() === b.getFullYear() &&
-    a.getMonth() === b.getMonth() &&
-    a.getDate() === b.getDate()
-  )
-}
-
 function formatMonthYear(date: Date): string {
   const months = [
     'January', 'February', 'March', 'April', 'May', 'June',
@@ -131,13 +122,13 @@ function formatMonthYear(date: Date): string {
   return `${months[date.getMonth()]} ${date.getFullYear()}`
 }
 
-function formatDateLabel(date: Date, eventCount: number): string {
+function formatDateLabel(month: number, day: number, eventCount: number): string {
   const months = [
     'January', 'February', 'March', 'April', 'May', 'June',
     'July', 'August', 'September', 'October', 'November', 'December',
   ]
   const suffix = eventCount === 1 ? 'event' : 'events'
-  return `${months[date.getMonth()]} ${date.getDate()}, ${eventCount} ${suffix}`
+  return `${months[month]} ${day}, ${eventCount} ${suffix}`
 }
 
 /** The event's colour; a repeating meal's swatch key is resolved in the current theme's `palette`. */
@@ -190,26 +181,9 @@ function MonthView({
   const year = currentMonth.getFullYear()
   const month = currentMonth.getMonth()
 
-  /**
-   * Re-express a UTC instant as wall-clock time in the household's timezone.
-   *
-   * Without this, two members in different zones disagree about which calendar
-   * day an event lands on: an 8 PM Pacific event is already "tomorrow" for a
-   * member whose device is in London. The returned Date carries the household's
-   * wall-clock fields in local slots, so it can be compared against the
-   * device-local midnights used to build the grid.
-   */
-  const toHouseholdDate = useCallback(
-    (iso: string): Date => toHouseholdDateIn(iso, householdTimezone),
-    [householdTimezone]
-  )
-
-  // Read again after each household midnight: the grid stays open on a wall for days.
+  // The household's today. It moves on at each household midnight: the grid stays open on a wall for days.
   const todayKey = useTodayKey(householdTimezone)
-  const today = useMemo(
-    () => toHouseholdDate(new Date().toISOString()),
-    [toHouseholdDate, todayKey]
-  )
+  const selectedKey = formatDateForInput(selectedDate)
 
   const reduceMotion = useReduceMotion()
   const monthKey = `${year}-${month}`
@@ -286,48 +260,15 @@ function MonthView({
   // The layout passes below, timed for the calendar trace (a memo that did not re-run costs nothing).
   const layoutStart = Date.now()
 
-  /** Events with household-local start/end resolved once. */
+  /** Events with their days (lib/event-days.ts), worked out once. */
   const resolved = useMemo(
     () =>
-      events.map((event) => {
-        const start = toHouseholdDate(event.start_time)
-        const end = event.end_time ? toHouseholdDate(event.end_time) : start
-        return {
-          event,
-          start,
-          end: end < start ? start : end,
-          isMultiDay: !!event.end_time && !isSameDay(start, end),
-        }
+      events.flatMap((event) => {
+        const days = eventDays(event, householdTimezone)
+        return days ? [{ event, days, isMultiDay: days.last > days.first }] : []
       }),
-    [events, toHouseholdDate]
+    [events, householdTimezone]
   )
-
-  // Build events-by-date lookup
-  const eventsByDate = useMemo(() => {
-    const map: Record<string, CalendarEvent[]> = {}
-    const daysInMonth = getDaysInMonth(year, month)
-    for (let d = 1; d <= daysInMonth; d++) {
-      const dayStart = new Date(year, month, d)
-      const dayEnd = new Date(year, month, d, 23, 59, 59)
-      map[`${year}-${month}-${d}`] = resolved
-        .filter((r) => r.start <= dayEnd && r.end >= dayStart)
-        .map((r) => r.event)
-    }
-    return map
-  }, [resolved, year, month])
-
-  const singleDayByDate = useMemo(() => {
-    const map: Record<string, CalendarEvent[]> = {}
-    const daysInMonth = getDaysInMonth(year, month)
-    for (let d = 1; d <= daysInMonth; d++) {
-      const dayStart = new Date(year, month, d)
-      const dayEnd = new Date(year, month, d, 23, 59, 59)
-      map[`${year}-${month}-${d}`] = resolved
-        .filter((r) => !r.isMultiDay && r.start <= dayEnd && r.end >= dayStart)
-        .map((r) => r.event)
-    }
-    return map
-  }, [resolved, year, month])
 
   // Build grid rows
   const rows = useMemo(() => {
@@ -337,14 +278,14 @@ function MonthView({
 
     // Leading blanks
     for (let i = 0; i < firstDay; i++) {
-      cells.push({ day: null, date: null })
+      cells.push(null)
     }
     for (let d = 1; d <= daysInMonth; d++) {
-      cells.push({ day: d, date: new Date(year, month, d) })
+      cells.push({ day: d, key: formatDateForInput(new Date(year, month, d)) })
     }
     // Trailing blanks
     while (cells.length % 7 !== 0) {
-      cells.push({ day: null, date: null })
+      cells.push(null)
     }
 
     const result: Cell[][] = []
@@ -353,6 +294,19 @@ function MonthView({
     }
     return result
   }, [year, month, weekStart])
+
+  /** The events of each day by its key: all of them, and those of that day alone. */
+  const { eventsByDate, singleDayByDate } = useMemo(() => {
+    const all: Record<string, CalendarEvent[]> = {}
+    const single: Record<string, CalendarEvent[]> = {}
+    for (const cell of rows.flat()) {
+      if (!cell) continue
+      const onDay = resolved.filter((r) => isOnDay(r.days, cell.key))
+      all[cell.key] = onDay.map((r) => r.event)
+      single[cell.key] = onDay.filter((r) => !r.isMultiDay).map((r) => r.event)
+    }
+    return { eventsByDate: all, singleDayByDate: single }
+  }, [resolved, rows])
 
   /**
    * Lay out multi-day bars per week row.
@@ -367,47 +321,17 @@ function MonthView({
     const multiDay = resolved.filter((r) => r.isMultiDay)
 
     return rows.map((row) => {
-      const firstCell = row.find((c) => c.date)
-      const lastCell = [...row].reverse().find((c) => c.date)
-      if (!firstCell?.date || !lastCell?.date) return [] as RowBar[]
-
-      const rowStart = new Date(
-        firstCell.date.getFullYear(),
-        firstCell.date.getMonth(),
-        firstCell.date.getDate()
-      )
-      const rowEnd = new Date(
-        lastCell.date.getFullYear(),
-        lastCell.date.getMonth(),
-        lastCell.date.getDate(),
-        23, 59, 59
-      )
-
+      const rowDays = row.flatMap((c) => (c ? [c.key] : []))
       const segments: Omit<RowBar, 'lane'>[] = []
 
-      for (const { event, start, end } of multiDay) {
-        if (start > rowEnd || end < rowStart) continue
-
+      for (const { event, days } of multiDay) {
         // Clip the event to this row, then translate to column indices.
         let startCol = -1
         let endCol = -1
         row.forEach((cell, col) => {
-          if (!cell.date) return
-          const cellStart = new Date(
-            cell.date.getFullYear(),
-            cell.date.getMonth(),
-            cell.date.getDate()
-          )
-          const cellEnd = new Date(
-            cell.date.getFullYear(),
-            cell.date.getMonth(),
-            cell.date.getDate(),
-            23, 59, 59
-          )
-          if (start <= cellEnd && end >= cellStart) {
-            if (startCol === -1) startCol = col
-            endCol = col
-          }
+          if (!cell || !isOnDay(days, cell.key)) return
+          if (startCol === -1) startCol = col
+          endCol = col
         })
         if (startCol === -1) continue
 
@@ -415,8 +339,8 @@ function MonthView({
           event,
           startCol,
           span: endCol - startCol + 1,
-          continuesBefore: start < rowStart,
-          continuesAfter: end > rowEnd,
+          continuesBefore: days.first < rowDays[0],
+          continuesAfter: days.last > rowDays[rowDays.length - 1],
         })
       }
 
@@ -463,27 +387,25 @@ function MonthView({
   const barLaneHeight = barHeight + BAR_GAP
   const cellWidth = dayColumnWidth(containerWidth, GRID_PADDING)
   const cellMode = monthCellMode(cellWidth)
-  // At medium and expanded the rows share the available height, less the
-  // bottom inset kept clear for the floating Today and + buttons; phones keep
-  // the compact fixed height.
-  const gridBottomInset = isLarge ? FLOATING_BUTTON_CLEARANCE : 0
+  // The grid ends above the floating Today and + buttons at every width. At
+  // medium and expanded the rows share that height; phones keep the compact
+  // fixed height while their weeks fit in it.
+  const gridBottomInset = FLOATING_BUTTON_CLEARANCE
+  const roomForRows = gridHeight - gridBottomInset
+  const fixedRowHeight = monthRowMinHeight(cellMode, laneCount * barLaneHeight)
+  // A phone whose weeks would reach under the buttons shares the room instead, so fewer events fit in a cell.
+  // Where even that is too little (a small phone), the grid scrolls.
+  const squeezed = !isLarge && gridHeight > 0 && rows.length * fixedRowHeight > roomForRows
+  const fitted = larger || squeezed
   const parts = {
     header: box(CHIP_CELL_HEADER_HEIGHT),
     lane: barLaneHeight,
     item: cellMode === 'chips' ? box(CHIP_HEIGHT) + BAR_GAP : box(DOT_SIZE) + BAR_GAP,
     footer: box(CHIP_CELL_FOOTER_HEIGHT),
   }
-  const fit = larger
-    ? monthFitRows(gridHeight - gridBottomInset, rows.length, parts, laneCount, cellMode === 'chips', isLarge)
-    : {
-        rowHeight: monthRowHeight(
-          gridHeight - gridBottomInset,
-          rows.length,
-          monthRowMinHeight(cellMode, laneCount * barLaneHeight),
-          isLarge
-        ),
-        lanes: laneCount,
-      }
+  const fit = fitted
+    ? monthFitRows(roomForRows, rows.length, parts, laneCount, cellMode === 'chips', isLarge || !larger)
+    : { rowHeight: monthRowHeight(roomForRows, rows.length, fixedRowHeight, isLarge), lanes: laneCount }
   const { rowHeight } = fit
   const barAreaHeight = fit.lanes * barLaneHeight
   const smallFont = calendarFontSize(9, bp)
@@ -532,18 +454,18 @@ function MonthView({
 
       {/* Calendar grid */}
       <View
-        style={[styles.gridArea, !larger && gridBottomInset > 0 && { paddingBottom: gridBottomInset }]}
+        style={[styles.gridArea, isLarge && !fitted && { paddingBottom: gridBottomInset }]}
         onLayout={onGridLayout}
       >
-      <GridScroll scroll={larger}>
+      <GridScroll always={!isLarge} scrolls={fitted}>
       <Animated.View
         key={slide.gen}
         {...swipe.panHandlers}
         style={{ transform: [{ translateX: slide.value }] }}
       >
         {rows.map((row, rowIndex) => {
-          // With larger text a week keeps room for its own bars only, so a week without any shows more events.
-          const rowBarArea = larger
+          // Where the rows are fitted, a week keeps room for its own bars only, so a week without any shows more events.
+          const rowBarArea = fitted
             ? Math.min(fit.lanes, barsByRow[rowIndex].reduce((n, bar) => Math.max(n, bar.lane + 1), 0)) * barLaneHeight
             : barAreaHeight
           return (
@@ -595,7 +517,7 @@ function MonthView({
 
             {row.map((cell, colIndex) => {
               const shaded = shadeWeekends && isWeekend(weekdays[colIndex])
-              if (!cell.date || cell.day === null) {
+              if (!cell) {
                 return (
                   <View
                     key={colIndex}
@@ -604,15 +526,16 @@ function MonthView({
                 )
               }
 
-              const key = `${year}-${month}-${cell.day}`
-              const dayEvents = eventsByDate[key] || []
-              const singleDayEvents = singleDayByDate[key] || []
-              const isToday = isSameDay(cell.date, today)
-              const isSelected = isSameDay(cell.date, selectedDate)
+              // Made when it is asked for: a midnight kept from before a change of the device's zone is another day's.
+              const cellDate = () => new Date(year, month, cell.day)
+              const dayEvents = eventsByDate[cell.key] || []
+              const singleDayEvents = singleDayByDate[cell.key] || []
+              const isToday = cell.key === todayKey
+              const isSelected = cell.key === selectedKey
               const eventCount = dayEvents.length
               let shownEvents = singleDayEvents.slice(0, MAX_CELL_EVENTS)
               let moreCount = Math.max(0, eventCount - MAX_CELL_EVENTS)
-              if (larger) {
+              if (fitted) {
                 const bars = barsByRow[rowIndex].filter(
                   (bar) => bar.lane < fit.lanes && colIndex >= bar.startCol && colIndex < bar.startCol + bar.span
                 ).length
@@ -641,16 +564,16 @@ function MonthView({
                     // The weekend shade is today's own fill in some themes, so with it today also has a ring.
                     isToday && shadeWeekends && styles.todayRing,
                   ]}
-                  onPress={(e) => pressDay(cell.date!, e)}
+                  onPress={(e) => pressDay(cellDate(), e)}
                   onLongPress={() => {
                     lastTap.current = null
-                    onQuickCreate(cell.date!)
+                    onQuickCreate(cellDate())
                   }}
                   accessibilityActions={DAY_ACTIONS}
                   onAccessibilityAction={(e) => {
-                    if (e.nativeEvent.actionName === 'openDay') onOpenDay?.(cell.date!)
+                    if (e.nativeEvent.actionName === 'openDay') onOpenDay?.(cellDate())
                   }}
-                  accessibilityLabel={formatDateLabel(cell.date, eventCount)}
+                  accessibilityLabel={formatDateLabel(month, cell.day, eventCount)}
                   accessibilityRole="button"
                   activeOpacity={0.7}
                 >
@@ -714,14 +637,18 @@ function MonthView({
 }
 
 /**
- * With larger text a month may be taller than the screen (a phone, six rows with
- * bars): it then scrolls, clear of the floating buttons, instead of being cut.
- * At the normal size the grid stands as it did, with no ScrollView around it.
+ * With larger text, or on a small phone, a month may be taller than the room
+ * above the floating buttons (six rows with bars): it then scrolls, clear of the
+ * buttons, instead of being cut.
+ *
+ * A phone (`always`) has the ScrollView at all times and only switches its scrolling: events that arrive can change
+ * what fits, and a wrapper that came or went then would draw the grid anew and drop a swipe under way. Wider screens
+ * have it only while they scroll.
  */
-function GridScroll({ scroll, children }: { scroll: boolean; children: React.ReactNode }) {
-  if (!scroll) return <>{children}</>
+function GridScroll({ always, scrolls, children }: { always: boolean; scrolls: boolean; children: React.ReactNode }) {
+  if (!always && !scrolls) return <>{children}</>
   return (
-    <ScrollView contentContainerStyle={GRID_SCROLL_CONTENT} alwaysBounceVertical={false}>
+    <ScrollView contentContainerStyle={GRID_SCROLL_CONTENT} scrollEnabled={scrolls} alwaysBounceVertical={false}>
       {children}
     </ScrollView>
   )

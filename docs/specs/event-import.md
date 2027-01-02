@@ -32,9 +32,8 @@ In scope:
 Non-goals (later, and optional):
 
 - A network request in this mode. Reading with the user's AI key came later (#183, section 2.1).
-- The share extension (#185 other half: Mail, Files and Google Docs sharing into the app). The import screen
-  accepts text, so the share handler can open it later; that wiring needs the share extension from #152
-  ([share-extension.md](share-extension.md), section 2.2 on later kinds).
+- Sharing from Mail, Files and other apps. It came later (#185, [share-extension.md](share-extension.md), section 3.5),
+  and with it calendar files, which only the share sheet brings here.
 - Reading handwriting, month grids with events drawn in cells, and tables where a column holds the dates and
   another column the titles. See section 5.
 - Recurring events ("every Tuesday"). A line that says a thing repeats is skipped, never turned into a single event.
@@ -244,7 +243,6 @@ Run on a device with the native module present (a development or TestFlight buil
 ## 8. Deferred
 
 - The Import row under More (#184) that depends on AI being enabled.
-- Share-sheet entry (#185) and the Recipe versus Events switch.
 - Chores and list items found by the parser on the device. The AI service finds them (2.1).
 - Recurring events, relative dates, other date formats and languages.
 - Scanned PDFs (rendering pages to images and reading them with Vision).

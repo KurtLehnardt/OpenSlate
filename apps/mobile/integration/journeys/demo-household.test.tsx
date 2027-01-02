@@ -13,7 +13,7 @@ const endSync = async () => (await import('../../components/sync/syncRuntime')).
 
 describe('the demo household', () => {
   it.each([
-    ['ipad', 'Today tab', 'Swimming lesson', '/today'],
+    ['ipad', 'Today tab', 'Swim', '/today'],
     ['iphone', 'Tasks tab', 'Feed the cat', '/calendar'],
   ] as const)('%s: one tap creates it, the %s shows it, and iCloud is never written', async (device, tab, shown, home) => {
     const ck = new FakeCloudKit()
