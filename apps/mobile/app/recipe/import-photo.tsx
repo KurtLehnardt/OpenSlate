@@ -60,8 +60,9 @@ export default function ImportPhotoScreen() {
   const contentStyle = useContentStyle('form')
   const by = usePhotoProvider()
   const documents = useDocumentProvider()
-  // The event import can ask about a shared picture too, and gets it from here.
-  const wanted = by !== null || (Boolean(shared) && documents.photo !== null)
+  // The event import can ask about a shared picture too, and gets it from here. A shared picture is read as soon as the
+  // screen opens, which can be before the app knows whether there is a service.
+  const wanted = by !== null || (Boolean(shared) && (documents.photo !== null || !documents.known))
   const askable = useRef(wanted)
   askable.current = wanted
   const { question, preparing, asking, send, answer, hide } = useSendPhotos()

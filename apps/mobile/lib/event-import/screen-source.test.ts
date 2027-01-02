@@ -72,7 +72,7 @@ describe('import events screen (static guards)', () => {
     // Shared pictures are deleted when the screen closes, in the background, and when there is no service.
     expect(screen).toMatch(/service\.current\?\.abort\(\)\s*pages\.close\(\)/)
     expect(screen).toMatch(/if \(next !== 'background'\) return\s*pages\.discardRead\(\)/)
-    expect(screen).toContain('if (!photoProvider) pages.discardRead()')
+    expect(screen).toContain('if (noPhotoService) pages.discardRead()')
   })
 
   it('waits for the Settings reminder before Add, and re-reads the days after a date edit', () => {

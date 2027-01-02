@@ -131,7 +131,7 @@ export default function ImportEventsScreen() {
   /** Shared pictures that the recipe import has read, so that the service can be asked about them, and the way back keeps them. */
   const [pages] = useState(() => openPhotoPages())
   const applied = useRef<AppliedPages | null>(null)
-  /** What is reviewed came from a calendar file, so there is no text to go back to. */
+  /** A calendar file was shared. It is no recipe, and there is no text to go back to. */
   const [fromCalendar, setFromCalendar] = useState(false)
   const now = useRef({ phase, text })
   now.current = { phase, text }
@@ -161,10 +161,10 @@ export default function ImportEventsScreen() {
     return () => app.remove()
   }, [pages])
   // The pictures of the pages are here only for the service.
-  const photoProvider = provider.photo
+  const noPhotoService = provider.known && provider.photo === null
   useEffect(() => {
-    if (!photoProvider) pages.discardRead()
-  }, [photoProvider, pages])
+    if (noPhotoService) pages.discardRead()
+  }, [noPhotoService, pages])
   const askingText = preparing ? PREPARING_PHOTOS : asking && readingDocumentText(asking)
   useAnnounce(askingText)
 
@@ -282,8 +282,11 @@ export default function ImportEventsScreen() {
 
   /** Reads what arrived, and returns what comes next when the screen stands still. */
   const receive = async (content: Arrived): Promise<(() => unknown) | null> => {
+    // The screen can have shown an item before, which came to nothing.
+    setMessage(null)
+    setSourceNote(null)
+    setFromCalendar(content.kind === 'calendar')
     if (content.kind === 'calendar') {
-      setFromCalendar(true)
       const words = 'text' in content ? content.text : await readCalendarText(content.file)
       return () => next.current.showCalendar(words)
     }
@@ -334,7 +337,6 @@ export default function ImportEventsScreen() {
     const pathname = given.length > 0 ? '/recipe/import-photo' : '/recipe/import'
     router.replace({ pathname, params: { shared: moveContent({ text, pages: given, applied: applied.current }) } })
   }
-  // A calendar file is no recipe.
   const importSwitch = shared && !fromCalendar ? <ImportSwitch side="events" disabled={busy} onSwitch={toRecipe} /> : null
 
   // ---- Asking the AI service ----
@@ -391,14 +393,15 @@ export default function ImportEventsScreen() {
       }
     })
 
-  const sharedPhotos = pages.get().flatMap(({ uri, width, height }) => (uri === null ? [] : [{ uri, width, height }]))
-  const choosePhotoSource = (label: string) =>
+  const choosePhotoSource = (label: string) => {
+    const there = pages.get().flatMap(({ uri, width, height }) => (uri === null ? [] : [{ uri, width, height }]))
     Alert.alert(label, undefined, [
-      ...sharedPhotos.map((photo, i) => ({ text: sharedPhotos.length === 1 ? 'Shared photo' : `Shared photo ${i + 1}`, onPress: () => askAboutPhoto(photo) })),
+      ...there.map((photo, i) => ({ text: there.length === 1 ? 'Shared photo' : `Shared photo ${i + 1}`, onPress: () => askAboutPhoto(photo) })),
       { text: 'Take photo', onPress: () => askAboutPhoto('camera') },
       { text: 'Choose photo', onPress: () => askAboutPhoto('library') },
       { text: 'Cancel', style: 'cancel' },
     ])
+  }
 
   const stopService = () => {
     if (sent.current) setMessage(endedText('cancel'))
@@ -894,7 +897,7 @@ export default function ImportEventsScreen() {
       ) : null}
 
       <View style={styles.buttons}>
-        {fromCalendar ? null : (
+        {fromCalendar && text === '' ? null : (
           <TouchableOpacity
             style={[styles.sourceButton, { borderColor: accent }, busy && styles.disabled]}
             onPress={() => setPhase('source')}
