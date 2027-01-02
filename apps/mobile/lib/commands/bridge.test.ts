@@ -198,6 +198,22 @@ describe('the commit fails after the claim', () => {
   })
 })
 
+describe('an intent that gives back what it added (the trial for Siri AI, section 5.8)', () => {
+  it('hears "done" only for what is on the list, now or from an earlier run', async () => {
+    const done = async (n: number, command: string) => (await say(n, command), q.done.at(-1))
+    expect(await done(1, add(1, 'milk'))).toBe(true)
+    expect([heard().at(-1), await done(1, add(1, 'milk')), heard().at(-1)]).toEqual(['Added milk to Groceries.', true, 'That was already done.'])
+    expect(await done(2, add(2, ' '))).toBe(false)
+    expect(await done(3, text(3, { kind: 'grocery.read' }))).toBe(false)
+    expect(tryStartBackupJob('backup')).toBe(true)
+    expect([await done(4, add(4, 'eggs')), places()]).toEqual([false, ['4 waiting']])
+    endBackupJob('backup')
+    failAt = 'COMMIT'
+    expect(await done(5, add(5, 'tea'))).toBe(false)
+    expect(await items()).toEqual(['Milk'])
+  })
+})
+
 describe('the app ends after the commit, before the file is deleted', () => {
   it.each(['', "DELETE FROM list_items"])('the next start only deletes the file, also when the item is gone since (%j)', async (since) => {
     const finish = q.finish

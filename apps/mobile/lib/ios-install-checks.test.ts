@@ -44,6 +44,7 @@ describe('the install script uses the checks', () => {
   it('after prebuild, after a change of the identifier and on the signed app, before anything is installed', () => {
     const order = [
       'source "$SCRIPT_DIR/ios-install-checks.sh"',
+      'check_siri_schemas_sdk "$(xcrun --sdk iphoneos --show-sdk-version 2>/dev/null || true)"',
       'npx expo prebuild -p ios --no-install --clean',
       'check_generated_entitlements ios "group.$DEFAULT_BUNDLE_ID"',
       'set_bundle_identifier ios "$BUNDLE_ID"',
@@ -55,6 +56,7 @@ describe('the install script uses the checks', () => {
       'check_icloud_entitlements "$signed_entitlements" "the signed app"',
       'check_signed_extensions "$app" "$BUNDLE_ID" "$signed_entitlements" "$LOG_DIR"',
       'check_siri_phrases "$app" "$LOG_DIR/xcodebuild.log"',
+      '\ncheck_siri_schemas "$app"\n',
       'if ! xcrun devicectl device install app',
     ].map(at)
     expect(order).toEqual([...order].sort((a, b) => a - b))
@@ -63,7 +65,8 @@ describe('the install script uses the checks', () => {
   it('is off by default, hands the flag to prebuild, and says before the build what signing adds to the account', () => {
     expect(install).toContain('OPENSLATE_WIDGETS="${OPENSLATE_WIDGETS:-0}"')
     expect(install).toContain('OPENSLATE_SHARE="${OPENSLATE_SHARE:-0}"')
-    expect(install).toMatch(/^export OPENSLATE_ICLOUD_SYNC OPENSLATE_TEST_INTENT OPENSLATE_WIDGETS OPENSLATE_SHARE$/m)
+    expect(install).toContain('OPENSLATE_SIRI_SCHEMAS="${OPENSLATE_SIRI_SCHEMAS:-0}"')
+    expect(install).toMatch(/^export OPENSLATE_ICLOUD_SYNC OPENSLATE_TEST_INTENT OPENSLATE_SIRI_SCHEMAS OPENSLATE_WIDGETS OPENSLATE_SHARE$/m)
     expect(at('to your Apple developer account"')).toBeLessThan(at('if ! xcodebuild -workspace'))
   })
 
@@ -79,7 +82,7 @@ describe('the install script uses the checks', () => {
     }
   })
 
-  it.each(['OPENSLATE_WIDGETS', 'OPENSLATE_SHARE'])('refuses %s when it is neither 0 nor 1 before it does anything', (flag) => {
+  it.each(['OPENSLATE_WIDGETS', 'OPENSLATE_SHARE', 'OPENSLATE_SIRI_SCHEMAS'])('refuses %s when it is neither 0 nor 1 before it does anything', (flag) => {
     const run = spawnSync('bash', [join(SCRIPTS, 'ios-device-install.sh')], { encoding: 'utf8', env: { PATH: '/usr/bin:/bin', TEAM_ID: 'TEST', [flag]: 'yes' } as unknown as NodeJS.ProcessEnv })
     expect(run.status).toBe(1)
     expect(run.stderr).toContain(`${flag} must be 0 or 1, got 'yes'`)
@@ -134,11 +137,11 @@ describe.skipIf(!mac)(mac ? 'the checks, on this Mac' : 'the checks: skipped, ne
   }
 
   /** Runs one line with the checks loaded, as the install script does. Gives the error, or '' when it passed. */
-  function check(line: string, { icloud = '0', widgets = '0', share = '0' } = {}): string {
+  function check(line: string, { icloud = '0', widgets = '0', share = '0', schemas = '0' } = {}): string {
     const script = `set -euo pipefail
 die() { printf 'error: %s\\n' "$*" >&2; exit 1; }
 fail_with_log() { die "$2"; }
-OPENSLATE_ICLOUD_SYNC=${icloud} OPENSLATE_WIDGETS=${widgets} OPENSLATE_SHARE=${share}
+OPENSLATE_ICLOUD_SYNC=${icloud} OPENSLATE_WIDGETS=${widgets} OPENSLATE_SHARE=${share} OPENSLATE_SIRI_SCHEMAS=${schemas}
 DEFAULT_BUNDLE_ID=com.openslate.app EXPECTED_ICLOUD_CONTAINER=iCloud.com.openslate.app DERIVED_DATA=/builds/dd
 source ${JSON.stringify(CHECKS)}
 ${line}
@@ -304,7 +307,7 @@ echo passed`
       chmodSync(join(root, 'bin/otool'), 0o755)
     }
     const framework = (name: string) => `/System/Library/Frameworks/${name}.framework/${name}`
-    const NEWER = ['FoundationModels', 'AppIntents', 'ActivityKit', 'RelevanceKit']
+    const NEWER = ['FoundationModels', 'AppIntents', 'GeoToolbox', '_GeoToolbox_AppIntents', 'ActivityKit', 'RelevanceKit']
     const run = () => check('check_hard_links OpenSlate.app/OpenSlate OpenSlate.app')
 
     it('pass when they are weak or missing', () => {
@@ -371,6 +374,33 @@ echo passed`
       expect(error).toContain('search /logs/xcodebuild.log for AppIntentsSSUTraining')
       write(`OpenSlate.app/${missing}`, '')
       expect(run()).toContain(`lacks ${missing}`)
+    })
+  })
+
+  describe('the trial for Siri AI', () => {
+    const FILE = 'OpenSlate.app/Metadata.appintents/extract.actionsdata'
+    // As Xcode 27.1 and 27.2 write it, on one line.
+    const WITH = '{"actions":{"AddGroceryItemIntent":{"assistantDefinedSchemas":[{"domain":"reminders","name":"CreateReminderIntent","version":"1.0.0"}]}}}'
+    const WITHOUT = '{"actions":{"AddGroceriesIntent":{"assistantDefinedSchemas":[]}}}'
+
+    it.each(['27.0', '27.1', '27.2', '28', '27.3.1'])('builds with the SDK %s', (sdk) => {
+      expect(check(`check_siri_schemas_sdk '${sdk}'`, { schemas: '1' })).toBe('')
+    })
+
+    it.each(['26.4', '9', '', 'unknown', '27x'])('does not build with the SDK "%s", and without the flag it does not matter', (sdk) => {
+      expect(check(`check_siri_schemas_sdk '${sdk}'`, { schemas: '1' })).toContain(`needs the iOS SDK 27 or newer, found '${sdk}'`)
+      expect(check(`check_siri_schemas_sdk '${sdk}'`)).toBe('')
+    })
+
+    it('is in the built app exactly when the flag is set', () => {
+      const run = (schemas: string) => check('check_siri_schemas OpenSlate.app', { schemas })
+      for (const schemas of ['0', '1']) expect(run(schemas)).toContain('lacks Metadata.appintents/extract.actionsdata')
+      write(FILE, WITH)
+      expect(run('1')).toBe('')
+      expect(run('0')).toMatch(/but OPENSLATE_SIRI_SCHEMAS is not 1.*delete the build folder \/builds\/dd/)
+      write(FILE, WITHOUT)
+      expect(run('0')).toBe('')
+      expect(run('1')).toMatch(/does not offer Apple's schema.*Nothing was installed/)
     })
   })
 

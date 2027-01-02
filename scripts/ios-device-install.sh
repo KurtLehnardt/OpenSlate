@@ -37,6 +37,11 @@
 #   OPENSLATE_TEST_INTENT  (optional) Set to 1 to add the shortcut action
 #                  "OpenSlate start test", which measures how fast the app
 #                  answers without a screen (modules/openslate-commands).
+#   OPENSLATE_SIRI_SCHEMAS  (optional) Set to 1 to add the trial for Siri AI on
+#                  iOS 27: "Add milk to my groceries in OpenSlate" in one
+#                  sentence (docs/specs/smart-home.md, section 5.8). Default 0.
+#                  Needs Xcode 27. It changes nothing in your Apple developer
+#                  account.
 #   OPENSLATE_WIDGETS  (optional) Set to 1 to add the Home Screen widgets
 #                  "Next event" and "Today" (docs/specs/widgets.md).
 #                  Default 0. THE FIRST SIGNED BUILD CHANGES
@@ -97,6 +102,7 @@ FREE_ACCOUNT="${FREE_ACCOUNT:-0}"
 OPENSLATE_ICLOUD_SYNC="${OPENSLATE_ICLOUD_SYNC:-0}"
 OPENSLATE_ICLOUD_CONTAINER="${OPENSLATE_ICLOUD_CONTAINER:-}"
 OPENSLATE_TEST_INTENT="${OPENSLATE_TEST_INTENT:-0}"
+OPENSLATE_SIRI_SCHEMAS="${OPENSLATE_SIRI_SCHEMAS:-0}"
 OPENSLATE_WIDGETS="${OPENSLATE_WIDGETS:-0}"
 OPENSLATE_SHARE="${OPENSLATE_SHARE:-0}"
 DEFAULT_BUNDLE_ID="com.openslate.app"
@@ -126,12 +132,14 @@ if [[ "$OPENSLATE_ICLOUD_SYNC" == "1" ]]; then
 fi
 [[ "$OPENSLATE_TEST_INTENT" == "0" || "$OPENSLATE_TEST_INTENT" == "1" ]] \
   || die "OPENSLATE_TEST_INTENT must be 0 or 1, got '$OPENSLATE_TEST_INTENT'."
+[[ "$OPENSLATE_SIRI_SCHEMAS" == "0" || "$OPENSLATE_SIRI_SCHEMAS" == "1" ]] \
+  || die "OPENSLATE_SIRI_SCHEMAS must be 0 or 1, got '$OPENSLATE_SIRI_SCHEMAS'."
 [[ "$OPENSLATE_WIDGETS" == "0" || "$OPENSLATE_WIDGETS" == "1" ]] \
   || die "OPENSLATE_WIDGETS must be 0 or 1, got '$OPENSLATE_WIDGETS'."
 [[ "$OPENSLATE_SHARE" == "0" || "$OPENSLATE_SHARE" == "1" ]] \
   || die "OPENSLATE_SHARE must be 0 or 1, got '$OPENSLATE_SHARE'."
 # Read by apps/mobile/app.config.ts during prebuild.
-export OPENSLATE_ICLOUD_SYNC OPENSLATE_TEST_INTENT OPENSLATE_WIDGETS OPENSLATE_SHARE
+export OPENSLATE_ICLOUD_SYNC OPENSLATE_TEST_INTENT OPENSLATE_SIRI_SCHEMAS OPENSLATE_WIDGETS OPENSLATE_SHARE
 if [[ -n "$OPENSLATE_ICLOUD_CONTAINER" ]]; then export OPENSLATE_ICLOUD_CONTAINER; else unset OPENSLATE_ICLOUD_CONTAINER; fi
 EXPECTED_ICLOUD_CONTAINER="${OPENSLATE_ICLOUD_CONTAINER:-$DEFAULT_ICLOUD_CONTAINER}"
 
@@ -183,6 +191,7 @@ if [[ "$node_major" -gt 22 ]]; then
   echo '  brew install node@22 && export PATH="$(brew --prefix node@22)/bin:$PATH"' >&2
 fi
 xcrun devicectl --version >/dev/null 2>&1 || die "xcrun devicectl not available. Install Xcode 15 or newer."
+check_siri_schemas_sdk "$(xcrun --sdk iphoneos --show-sdk-version 2>/dev/null || true)"
 
 mkdir -p "$LOG_DIR"
 
@@ -210,6 +219,9 @@ step "target device: $DEVICE_ID"
 step "build identity: number ${OPENSLATE_BUILD_NUMBER:-1 (not set)}, commit ${OPENSLATE_BUILD_SHA:-unknown}, time $OPENSLATE_BUILD_TIME"
 if [[ "$OPENSLATE_TEST_INTENT" == "1" ]]; then
   step "OPENSLATE_TEST_INTENT=1: THIS IS A TEST BUILD with the shortcut action \"OpenSlate start test\""
+fi
+if [[ "$OPENSLATE_SIRI_SCHEMAS" == "1" ]]; then
+  step "OPENSLATE_SIRI_SCHEMAS=1: THIS IS A TRIAL BUILD in which Siri AI on iOS 27 may add to the groceries in one sentence"
 fi
 new_ids=""
 if [[ "$OPENSLATE_WIDGETS" == "1" ]]; then new_ids="$new_ids, $BUNDLE_ID.widgets"; fi
@@ -328,6 +340,8 @@ check_signed_extensions "$app" "$BUNDLE_ID" "$signed_entitlements" "$LOG_DIR"
 
 step "check the trained phrases for Siri"
 check_siri_phrases "$app" "$LOG_DIR/xcodebuild.log"
+step "check what the app offers to Siri (OPENSLATE_SIRI_SCHEMAS=$OPENSLATE_SIRI_SCHEMAS)"
+check_siri_schemas "$app"
 
 # ---------------------------------------------------------------------------
 # 7. Install over the top and launch. Never uninstall: that deletes your data.

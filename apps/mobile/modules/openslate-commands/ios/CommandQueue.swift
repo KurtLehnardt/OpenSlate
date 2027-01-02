@@ -210,6 +210,13 @@ public final class CommandQueue: @unchecked Sendable {
     return entries(.waiting).map(\.id)
   }
 
+  /// The first command that waits and whose text fits. It only looks: no try is counted, and nothing is set aside.
+  func waiting(where fits: (String) -> Bool) -> String? {
+    lock.lock()
+    defer { lock.unlock() }
+    return entries(.waiting).first { text($0).map(fits) ?? false }?.id
+  }
+
   /// True while the command is still to be done, now or after a person was asked.
   func holds(_ id: String) -> Bool { [.waiting, .ask].contains(place(id)) }
 
