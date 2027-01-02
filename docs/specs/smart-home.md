@@ -398,12 +398,14 @@ Built, and **not tried on a device yet**: one action (add), one list (the one th
 **What it decided**
 
 - **The same way into the database.** The title goes to the command layer as the words of "Add to Groceries". So "eggs and bread" are two items, a locked device may add, and the queue, the claim and the sentences are those of sections 5.1, 5.2 and 5.4.
-- **A result only for what is done.** For Siri the returned entity means that the reminder exists. The bridge therefore tells the intent whether the command is done. What waits in the queue, what was refused and what nobody knows ends as an error with our sentence. Whether Siri says that sentence has to be heard. If Siri tries again after an error, that is a new command, and the item could be there twice.
+- **A result only for what is done.** For Siri the returned entity means that the reminder exists. The bridge therefore tells the intent whether the command is done. What waits in the queue, what was refused and what nobody knows ends as an error with our sentence. Whether Siri says that sentence has to be heard.
+- **The same wish again is written once, while the first still waits.** Siri may try again after an error, and "saved for later" is one. While a command with the same words waits in the queue, the new call uses its id, and the command layer writes an id once. A wish that comes after the first one is done adds again, because nobody can tell it from a repetition. So an item can still be there twice: when the first call took too long, OpenSlate added it afterwards, and only then Siri tried again; or when Siri changes the words. In the other direction, two people who ask for milk on one device while the app is busy get one milk. A waiting command of "Add to Groceries" with the same words counts as the first one too. "Add to Groceries" itself does not look for a command that waits.
 - **What the list cannot keep is refused before anything is written:** a date, a repetition, a place, a note, a tag, a link, a picture, a flag. A reminder that never comes is worse than an item that was not added.
-- **Another list is not found,** so "my hardware list" does not match. When Siri hands over no list at all, the item goes to the groceries.
+- **Another list is not found,** so "my hardware list" does not match.
+- **Without a list the item goes to the groceries, and we do not refuse it.** "Add butter in OpenSlate" hands over a title and no list. "Remind me to call the dentist" would look the same if Siri gave it to us: a title, and nothing that says what was meant. Refusing one refuses both, and a guess by the words would also refuse real groceries. The protection is that Siri should choose OpenSlate only when it is named, and whether it does is a step of the test. If it does not, the next version refuses when there is no list, and "Add butter in OpenSlate" is given up.
 - **The App Shortcuts and the personal shortcut stay** as they are. There is no tool intent.
 
-**What Siri can see of our data.** The query gives the fixed word "Groceries", and not the name in the database. The entity of an item holds the words that were just said, and is kept in memory until the next one or until the app ends. The sentence of the answer names the list, as the one of "Add to Groceries" does. Nothing goes into the search index, and no item, event or name of another list can be asked for. If Siri does not find the list this way, the next try is to put the one list name into the index, which needs decision 3.
+**What Siri can see of our data.** The query gives the fixed word "Groceries", and not the name in the database. The entity of an item holds the words that were just said. The last ten are kept in memory until the app ends, because one sentence can become several calls. The sentence of the answer names the list, as the one of "Add to Groceries" does. Nothing goes into the search index, and no item, event or name of another list can be asked for. If Siri does not find the list this way, the next try is to put the one list name into the index, which needs decision 3.
 
 **What speaks against success.** Two developers reported that Siri did not use their `createReminder` [62]. No answer of Apple was found. One report is about a beta of iOS 27, and for the other we know no version.
 
@@ -847,6 +849,15 @@ Needed: a build with `OPENSLATE_SIRI_SCHEMAS=1` on an iPhone with iOS 27 on whic
 4. Say "Add butter in OpenSlate". Butter is on the grocery list, although no list was named.
 5. Say "Remind me to buy tea tomorrow at five in OpenSlate". Nothing is added, and Siri says or shows that OpenSlate can only add a name.
 6. Say "Add nails to my hardware list in OpenSlate". Siri does not find the list. If nails are on the grocery list, Siri handed over no list: write that down.
+7. The control, without the app name: say "Remind me to call the dentist". It must be in Apple's Reminders app and **not** on the grocery list. If it is on the grocery list, delete it there, because the other devices of the household get it too. Then stop the trial: install a build without the flag, and report it. The next version must then refuse when Siri names no list (5.8).
+
+What Siri may say, and what it means:
+
+| Siri | Meaning |
+|---|---|
+| "Do you want to add milk to your Groceries list in OpenSlate?", with Add and Cancel | This question is Apple's and not ours [61]. It means that the trial is used and the list was found. Say or tap "Add". When Siri asks it is not known |
+| The same with "to your list" | The trial is used, and Siri handed over no list. "Add" puts the item on the groceries. In step 7 it means that the control has failed: tap "Cancel" |
+| "What should I add?" | The old phrase or the personal shortcut answered, and not the trial. Say "cancel", and count the sentence as not passed |
 
 After each sentence, look into Apple's Reminders app too. An item there means that Siri used Reminders. Write down the words of Siri and the app that it shows.
 
