@@ -70,11 +70,11 @@ And these are in the app and **claimed**, so keep them working:
 | Import events from a photo or PDF, read on the device (iOS only) | Calendar > + > Import events |
 | Chores with stars, routines, rewards with adult approval behind the PIN | Tasks tab, `components/rewards/RewardsView.tsx` |
 | Wall display of the chores, one column for each person | Tasks tab > Wall display, `components/tasks/TasksWallView.tsx` |
-| Countdowns to a day | Calendar > an event > Show countdown |
+| Countdowns to a day, for events of OpenSlate (not of other calendars) | Calendar > an event > Show countdown, `components/events/EventForm.tsx` |
 | Recipes typed, pasted, from a web page, or from a photo (photo is iOS only); pantry | Meals tab |
-| Say which ingredients you have, recognised on the device (iOS only) | Meals tab > All recipes > What can I make? > Speak |
+| Say which ingredients you have, recognised on the device (iOS only) | Meals tab > Recipes > What can I make? > Speak |
 | Household sharing through the user's iCloud, inviting another parent (iOS, in the production build) | More > Security & data > Household sharing |
-| Plan my week, starter recipes, What can I make? | Meals tab; All recipes |
+| Plan my week, starter recipes, What can I make? | Meals tab; Recipes |
 | Today screen (on by default on an iPad and on a shared iPhone, off on other iPhones; a shared device opens on it) | Today tab; More > Display > Today screen. On an iPhone with Today, More is a button on Today |
 | Screensaver with photos, sleep mode, colour themes | More > Display |
 | Security PIN set on the device | More > Security & data |
