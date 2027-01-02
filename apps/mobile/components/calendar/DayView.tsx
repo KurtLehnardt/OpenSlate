@@ -12,7 +12,7 @@ import { useAppTheme, readableOnLoose, withAlpha, type Palette } from '../../the
 import { useTextSize } from '../ui/Text'
 import { useBreakpoint } from '../../hooks/useBreakpoint'
 import { useLayoutWidth } from '../../hooks/useLayoutWidth'
-import { calendarFontSize, dayColumnWidth } from '../../lib/calendar-layout'
+import { calendarFontSize, dayColumnWidth, gridEnd } from '../../lib/calendar-layout'
 import { useTimeFormat } from '../../hooks/useTimeFormat'
 import { usePeriodSwipe } from '../../hooks/usePeriodSwipe'
 import { useHouseholdNow } from '../../hooks/useHouseholdNow'
@@ -80,15 +80,6 @@ function formatDayHeader(date: Date): string {
     'July', 'August', 'September', 'October', 'November', 'December',
   ]
   return `${days[date.getDay()]}, ${months[date.getMonth()]} ${date.getDate()}`
-}
-
-/** Resolve an event's end. Falls back to +1h, and never lets end precede start. */
-function resolveEnd(event: CalendarEvent, start: Date): Date {
-  const end = event.end_time ? new Date(event.end_time) : new Date(start.getTime() + 3600000)
-  if (Number.isNaN(end.getTime()) || end.getTime() <= start.getTime()) {
-    return new Date(start.getTime() + 3600000)
-  }
-  return end
 }
 
 function computeOverlapLayout(
@@ -209,7 +200,7 @@ export default function DayView({
         continue
       }
 
-      const end = resolveEnd(event, start)
+      const end = gridEnd(event, start)
       if (!(start < dayEnd && end > dayStart)) continue
 
       const segStart = start > dayStart ? start : dayStart
@@ -236,10 +227,12 @@ export default function DayView({
         )
       )
 
+      const height = Math.max(((endMinutes - startMinutes) / 60) * hourHeight, minBlockHeight)
       segments.push({
         event,
-        top: (startMinutes / 60) * hourHeight,
-        height: Math.max(((endMinutes - startMinutes) / 60) * hourHeight, minBlockHeight),
+        // Inside the grid, also in the last minutes of the day: what sticks out of it takes no taps.
+        top: Math.min((startMinutes / 60) * hourHeight, 24 * hourHeight - height),
+        height,
         continuesBefore: start < dayStart,
         continuesAfter: end > dayEnd,
       })

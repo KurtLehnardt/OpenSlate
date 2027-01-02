@@ -255,6 +255,17 @@ export function eventsOnDay<T extends DatedEvent>(
   })
 }
 
+/**
+ * Where the block of a timed event ends in the day and week grids. Without an end after `start` it is an hour long, but
+ * not past midnight: the event is on its start day only, as in every other view (lib/event-days.ts).
+ */
+export function gridEnd(event: DatedEvent, start: Date): Date {
+  const end = event.end_time ? new Date(event.end_time) : null
+  if (end && end.getTime() > start.getTime()) return end
+  const midnight = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 1).getTime()
+  return new Date(Math.min(start.getTime() + 3_600_000, midnight))
+}
+
 /*
  * With a larger text size (#255) a month cell cannot just grow: the grid does
  * not scroll. The rows keep sharing the screen, fewer events fit in each, and

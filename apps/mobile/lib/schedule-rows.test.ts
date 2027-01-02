@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { formatHHmm, formatTimeRange } from './dates'
 import { addDaysTo, type DatedEvent } from './event-days'
-import { rowTimes, scheduleRows } from './schedule-rows'
+import { dayRows, rowTimes, scheduleRows } from './schedule-rows'
 import { perfBudget, timeBest } from './testing/perf-budget'
 import { refreshDeviceTimeZone } from './wallclock'
 
@@ -19,14 +19,24 @@ afterEach(() => {
 
 const daysFrom = (first: string, n: number) => Array.from({ length: n }, (_, i) => addDaysTo(first, i))
 const format = { formatHHmm: (v: string) => formatHHmm(v, '12h'), formatTimeRange: (a: Date, b: Date | null) => formatTimeRange(a, b, '12h') }
-const timed = (id: string, start: string, end?: string) => ({ id, start_time: `${start}:00`, end_time: end && `${end}:00`, all_day: false })
-const wholeDays = (id: string, first: string, last = first) => ({ id, start_time: `${first}T00:00:00`, end_time: `${last}T23:59:59`, all_day: true })
+const timed = (id: string, start: string, end?: string) => ({ id, title: id, start_time: `${start}:00`, end_time: end && `${end}:00`, all_day: false })
+const wholeDays = (id: string, first: string, last = first) => ({ id, title: id, start_time: `${first}T00:00:00`, end_time: `${last}T23:59:59`, all_day: true })
 
 describe('the rows', () => {
   const DAYS = daysFrom('2027-01-10', 5)
   const ids = (events: Parameters<typeof scheduleRows>[0]) => scheduleRows(events, DAYS).map((rows) => rows.map((r) => r.event?.id ?? null))
 
-  it('an event is listed on each of its days, in the order the events came in', () => {
+  it('within a day: what takes all of it first, then by time, whatever order the events come in', () => {
+    const own = [timed('swim', '2027-01-12T17:00', '2027-01-12T18:00'), timed('camp', '2027-01-11T18:00', '2027-01-13T11:00')]
+    const others = [timed('assembly', '2027-01-12T08:00', '2027-01-12T09:00'), timed('bell', '2027-01-12T08:00', '2027-01-12T08:15'), wholeDays('holiday', '2027-01-12'), timed('breakfast', '2027-01-13T07:00', '2027-01-13T08:00')]
+    const sorted = [[null], ['camp'], ['camp', 'holiday', 'bell', 'assembly', 'swim'], ['camp', 'breakfast'], [null]]
+    for (const events of [[...own, ...others], [...others, ...own], [...own, ...others].reverse()]) expect(ids(events)).toEqual(sorted)
+    // The pane beside the month lists a day in the same order.
+    const day = [own[0], own[1], ...others.slice(0, 3)]
+    expect(dayRows(DAYS[2], day).map((r) => r.event?.id)).toEqual(sorted[2])
+  })
+
+  it('an event is listed on each of its days', () => {
     const events = [wholeDays('trip', '2027-01-11', '2027-01-13'), timed('gym', '2027-01-12T09:00', '2027-01-12T10:00'), timed('party', '2027-01-12T22:00', '2027-01-13T01:00')]
     expect(ids(events)).toEqual([[null], ['trip'], ['trip', 'gym', 'party'], ['trip', 'party'], [null]])
   })

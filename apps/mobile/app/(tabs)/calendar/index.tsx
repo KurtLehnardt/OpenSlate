@@ -111,17 +111,25 @@ export default function CalendarScreen() {
   const currentWeekStart = useMemo(() => startOfWeek(dayKeyDate(weekKey), weekStart), [weekKey, weekStart, deviceZone])
   // When a midnight passes, what showed today moves on; a day, month or week the person chose stays.
   const seenToday = useRef(todayKey)
-  // A past day a link asked for. A link can reach the app before it is active again after a night, while it still
-  // takes that day for today: the day was chosen, so this midnight must not move it on.
-  const keptDay = useRef<string | null>(null)
+  const seenZone = useRef(timezone)
+  // The day a link asked for, and whether it was past then. A link can reach the app before it is active again after a
+  // night, while it still takes a past day for today: the day was chosen, so this midnight must not move it on.
+  const link = useRef<{ day: string; past: boolean } | null>(null)
   useEffect(() => {
-    if (seenToday.current === todayKey) return
-    const next = afterMidnight({ selected: selectedKey, month: monthKey, week: weekKey }, seenToday.current, todayKey, weekStart, keptDay.current)
-    seenToday.current = todayKey
+    // At a cold start the household, and with it its zone, can be known after the first drawing. Another today that
+    // comes of that is no midnight: a linked day stays, whichever day it is.
+    const zoneChanged = seenZone.current !== timezone
+    seenZone.current = timezone
+    const today = zoneChanged ? householdTodayKey(timezone) : todayKey
+    if (zoneChanged && link.current) link.current.past = link.current.day < today
+    if (seenToday.current === today) return
+    const kept = link.current && (zoneChanged || link.current.past) ? link.current.day : null
+    const next = afterMidnight({ selected: selectedKey, month: monthKey, week: weekKey }, seenToday.current, today, weekStart, kept)
+    seenToday.current = today
     setSelectedKey(next.selected)
     setMonthKey(next.month)
     setWeekKey(next.week)
-  }, [todayKey, selectedKey, monthKey, weekKey, weekStart])
+  }, [todayKey, timezone, selectedKey, monthKey, weekKey, weekStart])
   const [showEventForm, setShowEventForm] = useState(false)
   const eventFormVisible = usePresented(showEventForm)
   // The week view's offer of a new event (#546). It goes when the week or the view changes and when the form opens.
@@ -131,7 +139,7 @@ export default function CalendarScreen() {
   /** The Today button: today, in the view that is open, and the week and day grids at the current hour. */
   const handleJumpToToday = useCallback(() => {
     const today = householdTodayKey(timezone)
-    keptDay.current = null
+    link.current = null
     setSelectedKey(today)
     setMonthKey(monthOf(today))
     setWeekKey(today)
@@ -294,7 +302,7 @@ export default function CalendarScreen() {
   useEffect(() => {
     if (!linkedDay) return
     const day = formatDateForInput(linkedDay)
-    keptDay.current = day < householdTodayKey(timezone) ? day : null
+    link.current = { day, past: day < householdTodayKey(timezone) }
     handleOpenDay(linkedDay)
     // Today lists everybody's events, so the day it opens shows everybody's too.
     setStoredFilter([])

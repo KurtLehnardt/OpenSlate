@@ -46,10 +46,10 @@ describe('a timed event', () => {
     }
   })
 
-  it('whose hour runs over midnight is past on the next day', () => {
+  it('whose hour would run over midnight is past at midnight', () => {
     const late = timed('2026-12-26T23:30:00')
-    expect(past(late, '2026-12-27T00:00:00')).toBe(false)
-    expect(past(late, '2026-12-27T00:30:00')).toBe(true)
+    expect(past(late, '2026-12-26T23:59:59')).toBe(false)
+    expect(past(late, '2026-12-27T00:00:00')).toBe(true)
   })
 
   it('counts that hour as time passed, over the hour the clocks skip', () => {

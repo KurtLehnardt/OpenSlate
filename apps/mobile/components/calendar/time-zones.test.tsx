@@ -72,10 +72,10 @@ interface Event {
   id: string
   title: string
   start_time: string
-  end_time: string
+  end_time?: string
   all_day?: boolean
 }
-const event = (title: string, start_time: string, end_time: string, all_day = false): Event => ({ id: title, title, start_time, end_time, all_day })
+const event = (title: string, start_time: string, end_time?: string, all_day = false): Event => ({ id: title, title, start_time, end_time, all_day })
 /** March 2027: New York and Denver go to summer time on the 14th, Berlin on the 28th. */
 const EVENTS: [Event, number[]][] = [
   [event('Birthday', '2027-03-17T00:00:00', '2027-03-17T23:59:59', true), [17]],
@@ -88,6 +88,9 @@ const EVENTS: [Event, number[]][] = [
   [event('Night before', '2027-03-13T23:00:00', '2027-03-14T00:00:00'), [13]],
   [event('Camp', '2027-03-05T17:00:00', '2027-03-08T00:00:00'), [5, 6, 7]],
   [event('Fasting', '2027-03-27T00:00:00', '2027-03-28T00:00:00'), [27]],
+  // Without a later end: the hour that the grids draw stops at midnight (#624). A subscription writes the start as the end.
+  [event('Deadline', '2027-03-16T23:59:00', '2027-03-16T23:59:00'), [16]],
+  [event('Open end', '2027-03-13T23:30:00'), [13]],
   [event('Brunch','2027-03-14T11:00:00', '2027-03-14T12:00:00'), [14]],
   [event('Market', '2027-03-28T08:00:00', '2027-03-28T09:00:00'), [28]],
 ]
@@ -157,6 +160,17 @@ describe.each(PAIRS)('the household is %s', (_name, device, household) => {
     const bars = Array.from(m.host.querySelectorAll('[aria-label*="multi-day event"]')).map((b) => b.getAttribute('aria-label')!.split(',')[0])
     expect(new Set(bars)).toEqual(new Set(['Ski trip', 'Party', 'Camp']))
   })
+})
+
+it('an event at 11:59 PM is drawn inside the grid of its day, where it can be tapped', () => {
+  deviceIn('America/New_York')
+  const props = { events: [event('Deadline', '2027-03-16T23:59:00', '2027-03-16T23:59:00')], householdTimezone: 'America/New_York', selectedDate: new Date(2027, 2, 16), onSelectEvent: noop, onCreateAtTime: noop }
+  const week = createElement(WeekView, { ...props, currentWeekStart: new Date(2027, 2, 14), onSelectSlot: noop, onSelectDay: noop, onOpenDay: noop, onWeekChange: noop })
+  for (const view of [week, createElement(DayView, { ...props, onDayChange: noop })]) {
+    const blocks = Array.from(mount(view).host.querySelectorAll('[aria-label^="Deadline, "]')).map((el) => JSON.parse(el.getAttribute('data-style')!))
+    // 24 hours of 60 points.
+    expect(blocks.map((b) => b.top + b.height <= 1440 && b.height >= 20)).toEqual([true])
+  }
 })
 
 const todayIs = (host: HTMLElement) => DAYS.filter((d) => cell(host, d).getAttribute('data-style')!.includes(`"backgroundColor":"${THEMES.light.palette.primaryLight}"`))

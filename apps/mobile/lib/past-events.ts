@@ -7,6 +7,7 @@
  * strings, and only an end that falls today is turned into an instant, so a
  * full month costs next to nothing.
  */
+import { addDaysTo } from './event-days'
 import { householdDayWindow } from './taskDay'
 import { isWallClock, parseWallClock, toWallClock } from './wallclock'
 
@@ -20,13 +21,16 @@ const HOUR_MS = 3_600_000
 
 /**
  * The wall-clock time the event ends at; null when it cannot be read. A timed event without a later end lasts an
- * hour, as the day and week grids draw it (resolveEnd); an all-day one ends on its start day.
+ * hour, but not past midnight, as the day and week grids draw it (gridEnd in lib/calendar-layout.ts): it is on its
+ * start day only (lib/event-days.ts). An all-day one ends on its start day.
  */
 export function endOf(e: EventTimes, zone: string): string | null {
   if (e.end_time && e.end_time > e.start_time) return isWallClock(e.end_time) ? e.end_time : null
   if (!isWallClock(e.start_time)) return null
   if (e.all_day) return e.start_time
-  return toWallClock(new Date(parseWallClock(e.start_time, zone).getTime() + HOUR_MS), zone)
+  const end = toWallClock(new Date(parseWallClock(e.start_time, zone).getTime() + HOUR_MS), zone)
+  const day = dayOf(e.start_time)
+  return dayOf(end) === day ? end : `${addDaysTo(day, 1)}T00:00:00`
 }
 
 const dayOf = (wall: string) => wall.slice(0, 10)
