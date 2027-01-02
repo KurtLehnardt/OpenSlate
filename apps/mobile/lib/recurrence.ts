@@ -11,11 +11,13 @@
  *
  * Expansion itself is delegated to `expandRecurringEvents` from
  * @skylite/shared so the web and mobile calendars read RRULEs the same way.
- * Stored rules are a single `RRULE:...` line (RRule.fromString accepts
- * nothing else), which every helper here preserves.
+ * Stored rules are a single `RRULE:...` line (readRule accepts nothing else),
+ * which every helper here preserves. A rule can come from another device or a
+ * backup, so only `ruleDates` of @skylite/shared, which has limits, lets rrule
+ * search for dates.
  */
 import { RRule } from 'rrule'
-import { expandRecurringEvents, type Event } from '@skylite/shared'
+import { expandRecurringEvents, gcd, readRule, ruleDates, type Event, type RuleOptions } from '@skylite/shared'
 import type { EventRecord } from './db/rows'
 import { assertWallClock, isWallClock } from './wallclock'
 
@@ -149,14 +151,14 @@ export function expandEventRows<T extends EventRecord>(rows: readonly T[], start
     const ff = fastForwardSeries(row.recurrence_rule, row.start_time, from)
     const seed = { ...row, start_time: ff.start, end_time: null, recurrence_rule: ff.rule }
     for (const inst of expandRecurringEvents([asFloatingEvent(seed)], from, floating(end))) {
+      if (!inst.isRecurrenceInstance) {
+        // Unusable rule: shared expansion falls back to the single event.
+        if (overlaps(row.start_time, row.end_time, start, end)) out.push({ ...row, series_id: null, occurrence_start: null })
+        continue
+      }
       const occStart = fromFloating(inst.instanceStart)
       const occEnd = row.end_time ? shiftWallClock(occStart, durationMs) : null
       if (!overlaps(occStart, occEnd, start, end)) continue
-      if (!inst.isRecurrenceInstance) {
-        // Unparseable rule: shared expansion falls back to the single event.
-        out.push({ ...row, series_id: null, occurrence_start: null })
-        continue
-      }
       if (exdates.has(occStart) || replaced.has(`${row.id}|${occStart}`)) continue
       out.push({
         ...row,
@@ -185,27 +187,29 @@ export function expandEventRows<T extends EventRecord>(rows: readonly T[], start
  * from the new start on is identical. Occurrences the move drops all lie
  * before the new start, more than a period before `from`.
  *
- * COUNT rules (the count runs from the real start), rules with their own
- * DTSTART and other frequencies are returned unchanged, as is any rule rrule
- * cannot parse.
+ * An hourly series moves by whole days that are also whole periods.
+ *
+ * COUNT rules (the count runs from the real start) and rules with their own
+ * DTSTART are returned unchanged, as is any rule that cannot be used.
  */
 export function fastForwardSeries(rule: string, start: string, from: Date): { rule: string; start: string } {
   const same = { rule, start }
-  let opts: ReturnType<typeof RRule.fromString>['origOptions']
+  const dt = floating(start)
+  let opts: RuleOptions
   try {
-    opts = RRule.fromString(rule).origOptions
+    opts = readRule(rule, dt)
   } catch {
     return same
   }
   if (opts.count != null || opts.dtstart || opts.tzid) return same
-  const dt = floating(start)
   if (from.getTime() <= dt.getTime()) return same
   const interval = Math.max(1, opts.interval ?? 1)
   const derived = !(opts.byweekno || opts.byyearday || opts.bymonthday || opts.byweekday || opts.byeaster)
   const time = [dt.getUTCHours(), dt.getUTCMinutes(), dt.getUTCSeconds()] as const
 
-  if (opts.freq === RRule.DAILY || opts.freq === RRule.WEEKLY) {
-    const periodMs = interval * (opts.freq === RRule.DAILY ? 1 : 7) * DAY_MS
+  if (opts.freq === RRule.HOURLY || opts.freq === RRule.DAILY || opts.freq === RRule.WEEKLY) {
+    const days = opts.freq === RRule.HOURLY ? interval / gcd(interval, 24) : opts.freq === RRule.DAILY ? interval : interval * 7
+    const periodMs = days * DAY_MS
     const k = Math.floor((from.getTime() - dt.getTime()) / periodMs) - 1
     return k > 0 ? { rule, start: fromFloating(new Date(dt.getTime() + k * periodMs)) } : same
   }
@@ -243,8 +247,7 @@ export function isSeriesOccurrence(master: Pick<EventRecord, 'start_time' | 'rec
   const at = floating(occurrenceStart, 'occurrenceStart')
   try {
     const ff = fastForwardSeries(master.recurrence_rule, master.start_time, at)
-    const rule = new RRule({ ...RRule.fromString(ff.rule).origOptions, dtstart: floating(ff.start) })
-    return rule.between(at, at, true).length > 0
+    return ruleDates(ff.rule, floating(ff.start), at, at, { limit: 1 }).length > 0
   } catch {
     return false
   }
@@ -252,6 +255,7 @@ export function isSeriesOccurrence(master: Pick<EventRecord, 'start_time' | 'rec
 
 /** At most this many occurrences are expanded to find where a COUNT series ends. */
 const END_BOUND_LIMIT = 5000
+const LAST_DAY = new Date('9999-12-31T23:59:59Z')
 
 /**
  * The latest wall-clock time at which a series that ends (UNTIL or COUNT) can
@@ -264,11 +268,14 @@ const END_BOUND_LIMIT = 5000
  */
 export function seriesEndBound(rule: string, seriesStart: string): string | null {
   try {
-    const opts = RRule.fromString(rule).origOptions
-    if (opts.count === undefined || opts.count === null) return opts.until ? fromFloating(opts.until) : null
+    const opts = readRule(rule)
+    const until = opts.until ? fromFloating(opts.until) : null
+    if (opts.count === undefined || opts.count === null) return until
     if (opts.count > END_BOUND_LIMIT) return null
-    const all = new RRule({ ...opts, dtstart: floating(seriesStart) }).all((_, i) => i < END_BOUND_LIMIT)
-    return all.length > 0 ? fromFloating(all[all.length - 1]) : seriesStart
+    const from = floating(seriesStart)
+    const all = ruleDates(opts, from, from, LAST_DAY, { limit: opts.count })
+    // Fewer than it counts: UNTIL comes first, or they are too far apart to look for all of them.
+    return all.length === opts.count ? fromFloating(all[all.length - 1]) : until
   } catch {
     return null
   }
@@ -312,8 +319,8 @@ export function splitRule(rule: string, seriesStart: string, splitAt: string): {
     const count = Number(countPart.split('=')[1])
     let used = 0
     try {
-      const r = new RRule({ ...RRule.fromString(rule).origOptions, dtstart: floating(seriesStart) })
-      used = r.between(floating(seriesStart), new Date(floating(splitAt).getTime() - 1000), true).length
+      const from = floating(seriesStart)
+      used = ruleDates(rule, from, from, new Date(floating(splitAt).getTime() - 1000), { limit: Infinity }).length
     } catch {
       used = 0
     }
