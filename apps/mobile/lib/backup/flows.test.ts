@@ -639,7 +639,8 @@ describe('eraseFlow temporary files', () => {
 })
 
 describe('backupFlow', () => {
-  const backupDeps = (shared: boolean | Error) => ({
+  const backupDeps = (shared: boolean | Error, pin: Parameters<typeof makeUi>[0] = { pinSet: false }) => ({
+    ...makeUi(pin),
     alert: vi.fn(async (title: string) => void calls.push(`alert:${title}`)),
     getDb: async () => db,
     appVersion: '9.9.9',
@@ -665,6 +666,36 @@ describe('backupFlow', () => {
       'delete:file:///cache/openslate-backup-2026-12-06.json',
     ])
     expect(await kvGet(db, KV_KEYS.lastBackupAt)).toBe('2026-12-06T10:00:00.000Z')
+  })
+
+  it('PIN set: asked for before anything is read, written or shared; a denied one makes no backup', async () => {
+    await seed()
+    for (const role of ['admin', 'child'] as const) {
+      calls = []
+      const denied = backupDeps(true, { pin: false, role: () => role })
+      const getDb = vi.fn(denied.getDb)
+      expect(await backupFlow({ ...denied, getDb })).toBe(false)
+      expect(calls).toEqual(['pin:Back up'])
+      expect(getDb).not.toHaveBeenCalled()
+      expect(await kvGet(db, KV_KEYS.lastBackupAt)).toBeNull()
+    }
+    calls = []
+    expect(await backupFlow(backupDeps(true, { pin: true, role: () => 'child' }))).toBe(true)
+    expect(calls[0]).toBe('pin:Back up')
+    expect(calls).toHaveLength(4)
+  })
+
+  it('a Keychain that cannot be read counts as PIN set', async () => {
+    await seed()
+    const deps = { ...backupDeps(true, { pin: false }), isPinSet: async () => Promise.reject(new Error('locked')) }
+    expect(await backupFlow(deps)).toBe(false)
+    expect(calls).toEqual(['pin:Back up'])
+  })
+
+  it('no PIN set: open to every profile, as before', async () => {
+    await seed()
+    expect(await backupFlow(backupDeps(true, { pinSet: false, role: () => 'child' }))).toBe(true)
+    expect(calls.filter((c) => c.startsWith('pin:'))).toEqual([])
   })
 
   it('a dismissed sheet still deletes the file and records nothing', async () => {

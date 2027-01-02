@@ -4,8 +4,12 @@
  * ordering and the gates are unit-tested. components/backup/restoreFlow.ts
  * supplies the real dependencies.
  *
- * Gates for restore and erase (the backup itself is ungated: it changes
- * nothing), per issue #96 (lib/pin-guard.ts):
+ * A backup changes nothing, but its file holds the whole household, calendar
+ * addresses included: when a parental PIN is set it is asked for first
+ * (backupFlow). With no PIN set a backup is open to every profile. A forgotten
+ * PIN does not stand in the way: "Forgot PIN?" sets a new one.
+ *
+ * Gates for restore and erase, per issue #96 (lib/pin-guard.ts):
  *   - a parental PIN is set: the PIN decides, whichever profile is selected
  *     (requestPin is requireAdminAccess, so the unlock window applies). It is
  *     asked before anything else is presented, so the PIN modal is gone
@@ -193,7 +197,7 @@ async function adminOk(deps: GateDeps & FlowUi, gate: Gate): Promise<boolean> {
 }
 
 /** Never throws: an unreadable Keychain counts as "PIN set". */
-async function pinSetSafe(deps: GateDeps): Promise<boolean> {
+async function pinSetSafe(deps: Pick<GateDeps, 'isPinSet'>): Promise<boolean> {
   try {
     return await deps.isPinSet()
   } catch {
@@ -539,7 +543,7 @@ async function eraseUnlocked(deps: EraseDeps, opts: { stale: boolean }): Promise
 
 // ---------------------------------------------------------------- backup
 
-export interface BackupDeps extends Pick<FlowUi, 'alert'> {
+export interface BackupDeps extends Pick<FlowUi, 'alert'>, Pick<GateDeps, 'isPinSet' | 'requestPin'> {
   getDb(): Promise<Driver>
   appVersion: string
   now(): Date
@@ -591,11 +595,6 @@ export function includePhotosConfirmMessage(
   )
 }
 
-/**
- * Export -> cache file -> share sheet -> delete the cache file (always, once
- * the sheet settles) -> record last_backup_at when the share completed.
- * Resolves true when a backup was shared.
- */
 /** Shown when exportBackup cleared references to rows that no longer exist. */
 export function backupNulledMessage(n: number): string {
   return (
@@ -604,8 +603,16 @@ export function backupNulledMessage(n: number): string {
   )
 }
 
+/**
+ * The PIN when one is set -> export -> cache file -> share sheet -> delete the
+ * cache file (always, once the sheet settles) -> record last_backup_at when
+ * the share completed. Resolves true when a backup was shared.
+ */
 export function backupFlow(deps: BackupDeps): Promise<boolean> {
-  return withJob(deps, 'backup', false, () => backupUnlocked(deps))
+  return withJob(deps, 'backup', false, async () => {
+    if ((await pinSetSafe(deps)) && !(await deps.requestPin('Back up'))) return false
+    return backupUnlocked(deps)
+  })
 }
 
 async function backupUnlocked(deps: BackupDeps): Promise<boolean> {

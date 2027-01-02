@@ -1,6 +1,6 @@
 # OpenSlate Privacy Policy
 
-Effective date: 2027-01-01
+Effective date: 2027-01-02
 
 OpenSlate is an open-source family organizer: calendar, tasks and rewards, lists, meals and recipes. This repository holds two separate products:
 
@@ -179,7 +179,7 @@ The iOS app's source used to contain older code from an earlier cloud-based desi
 
 ### Backups
 
-- "Back up now" (Settings, Backup & Restore) writes one JSON file with your household data (everything in the list above, calendar subscription addresses included, except the downloaded copies of subscribed calendars and the update status of each (when it was last updated, or why it could not be), which stay on the device, the PIN, the lockout state, notification settings, theme, and the random device identifier) and opens the iOS share sheet. **You** choose where it goes: Files, iCloud Drive, AirDrop, Mail, another app, or nowhere.
+- "Back up now" (Settings, Backup & Restore; it asks for the Security PIN first, if one is set) writes one JSON file with your household data (everything in the list above, calendar subscription addresses included, except the downloaded copies of subscribed calendars and the update status of each (when it was last updated, or why it could not be), which stay on the device, the PIN, the lockout state, notification settings, theme, and the random device identifier) and opens the iOS share sheet. **You** choose where it goes: Files, iCloud Drive, AirDrop, Mail, another app, or nowhere.
 - **Include photos** (Settings, Backup & Restore) is off unless you turn it on. When it is off, photos, videos, recipe photos and reward pictures you chose from your device are not in the backup file: it holds the albums, captions, dates and file names, but not the pictures. After a restore on another device, or on this one after Erase all data, those photos show a placeholder, those recipes show no photo and those rewards show a default icon.
 - When **Include photos** is on, the backup is one larger file (a `.tar` archive) that holds the same household data plus a copy of every photo, video, recipe photo and reward picture your data refers to. The app shows how much larger the file will be and asks before it makes it. Photos, videos and recipe photos leave the device only inside this file, and only where you choose to share it. Nothing is uploaded by the app.
 - **The backup file is not encrypted.** It contains names (including children's names), events, tasks and other family information in plain text, and with Include photos it also contains your private family pictures and videos. Anyone who gets the file can read it and see them. Store and share it carefully.
@@ -352,6 +352,7 @@ OpenSlate has no email address. Ask privacy questions, or report a problem with 
 | 2026-12-31 | iPhone and iPad app: Settings has a page for Alexa. A parent chooses there which calendar of the device new events go to, and links the same calendar in Amazon's Alexa app. The app sends nothing to Amazon and has no new permission. The policy now says that Amazon then gets that calendar from the company that keeps it. |
 | 2027-01-01 | iPhone and iPad app, only in versions with AI with your own key (not the App Store version): in Import events a parent can send the text of a document, or one photo of it, to the family's own AI provider to find events, chores and list items. The whole text is sent, with the names and addresses in it. Documents have a consent of their own, and each document is shown first and needs its own yes. |
 | 2027-01-01 | iPhone and iPad app, only in versions with the share sheet (made with `OPENSLATE_SHARE=1`, not in versions published so far): you can share a link, text, pictures, a PDF or a calendar file to OpenSlate from another app. They wait on the device, not in device backups, until you open OpenSlate, which then opens the recipe import or the event import with them. What is older than seven days is deleted the next time the app or its share sheet runs. For a link it downloads that one page then, as when you type the address. |
+| 2027-01-02 | iPhone and iPad app: "Back up now" asks for the Security PIN first, if one is set. What a backup holds is unchanged. |
 
 ---
 

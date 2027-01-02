@@ -100,6 +100,8 @@ async function runBackup(opts: { includePhotos: boolean; confirm?: boolean[]; io
   })
   const ok = await backupFlow({
     ...u,
+    isPinSet: async () => false,
+    requestPin: async () => true,
     getDb: async () => src,
     appVersion: '1.0',
     now: () => NOW,
