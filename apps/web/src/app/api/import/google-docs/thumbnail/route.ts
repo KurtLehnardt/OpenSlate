@@ -120,12 +120,8 @@ export async function GET(request: NextRequest) {
     // execute here.
     //
     // A `startsWith('image/')` prefix check is not enough: it admits
-    // `image/svg+xml`, and an SVG is a script container. The host allowlist is a
-    // suffix match on `.googleapis.com`, which `storage.googleapis.com` satisfies
-    // -- so an attacker only has to drop an SVG into any public GCS bucket and
-    // point this proxy at it to get same-origin JavaScript. `nosniff` does NOT
-    // save us: it constrains sniffing, not the declared type, and an SVG served
-    // as image/svg+xml still executes its scripts on top-level navigation.
+    // `image/svg+xml`, and an SVG is a script container. `nosniff` does not
+    // help there: it constrains sniffing, not the declared type.
     //
     // An exact allowlist of non-executable raster types is the only safe form.
     // Anything else -- SVG, HTML, XML, video, an absent header -- is relabelled

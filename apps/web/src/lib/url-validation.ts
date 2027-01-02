@@ -12,26 +12,34 @@ export function validateUrl(url: string): { valid: boolean; error?: string } {
 }
 
 /**
- * Hosts that may receive an outbound request carrying a caller's Google OAuth
- * bearer token. Suffix match only -- the leading dot means `evilgoogleapis.com`
- * and `googleusercontent.com.attacker.example` are both rejected.
+ * Google's image servers: the hosts of a Photos `baseUrl` and a Drive
+ * `thumbnailLink`. Google answers with lh3 today; lh4 to lh6 serve the same
+ * images and appear in older links. Exact names only, never a suffix.
  */
-const GOOGLE_MEDIA_HOST_SUFFIXES = ['.googleusercontent.com', '.googleapis.com']
+const GOOGLE_MEDIA_HOSTS: ReadonlySet<string> = new Set([
+  'lh3.googleusercontent.com',
+  'lh4.googleusercontent.com',
+  'lh5.googleusercontent.com',
+  'lh6.googleusercontent.com',
+])
 
 /**
- * Strict allowlist check for the thumbnail proxy. Returns true only for HTTPS
- * URLs on a Google-owned media/API host. Never forward an OAuth token to a URL
- * this rejects.
+ * True only for an https URL on one of Google's image servers, on the default
+ * port and without a user name or password. Check every URL with this before
+ * requesting it with a member's Google token.
  */
 export function isAllowedGoogleMediaUrl(url: string): boolean {
-  if (!validateUrl(url).valid) return false
-  let hostname: string
+  let parsed: URL
   try {
-    hostname = new URL(url).hostname.toLowerCase()
+    parsed = new URL(url)
   } catch {
     return false
   }
-  return GOOGLE_MEDIA_HOST_SUFFIXES.some(
-    (suffix) => hostname.length > suffix.length && hostname.endsWith(suffix)
+  return (
+    parsed.protocol === 'https:' &&
+    parsed.port === '' &&
+    parsed.username === '' &&
+    parsed.password === '' &&
+    GOOGLE_MEDIA_HOSTS.has(parsed.hostname)
   )
 }

@@ -77,9 +77,26 @@ describe('validateUrl', () => {
 })
 
 describe('isAllowedGoogleMediaUrl', () => {
-  it('accepts Google user content hosts', () => {
-    expect(isAllowedGoogleMediaUrl('https://lh3.googleusercontent.com/abc=w400-h400-c')).toBe(true)
-    expect(isAllowedGoogleMediaUrl('https://www.googleapis.com/drive/v3/files/x')).toBe(true)
+  it.each(['lh3', 'lh4', 'lh5', 'lh6'])('accepts the Google image server %s', (name) => {
+    expect(isAllowedGoogleMediaUrl(`https://${name}.googleusercontent.com/abc=w400-h400-c`)).toBe(true)
+  })
+
+  it.each([
+    'https://www.googleapis.com/drive/v3/files/x',
+    'https://storage.googleapis.com/bucket/x',
+    'https://script.googleusercontent.com/x',
+    'https://other.googleusercontent.com/x',
+    'https://a.lh3.googleusercontent.com/x',
+    'https://googleusercontent.com/x',
+    'https://lh3.googleusercontent.com./x',
+  ])('accepts exact hosts only: %s', (url) => {
+    expect(isAllowedGoogleMediaUrl(url)).toBe(false)
+  })
+
+  it('accepts the default port only, and no user name or password', () => {
+    expect(isAllowedGoogleMediaUrl('https://lh3.googleusercontent.com:443/x')).toBe(true)
+    expect(isAllowedGoogleMediaUrl('https://lh3.googleusercontent.com:8443/x')).toBe(false)
+    expect(isAllowedGoogleMediaUrl('https://user:pw@lh3.googleusercontent.com/x')).toBe(false)
   })
 
   it('rejects arbitrary attacker hosts (token exfiltration)', () => {

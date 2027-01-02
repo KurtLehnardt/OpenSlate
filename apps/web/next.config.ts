@@ -37,9 +37,9 @@ const nextConfig: NextConfig = {
   images: {
     remotePatterns: [
       ...supabaseRemotePattern(),
-      // Google Photos / Google user content (photo picker + screensaver sources)
+      // Google Photos. The one Google host photo-grid.tsx hands to next/image
+      // (OPTIMISABLE_HOSTS); keep the two in step.
       { protocol: 'https', hostname: 'lh3.googleusercontent.com' },
-      { protocol: 'https', hostname: '*.googleusercontent.com' },
     ],
     // The wall display is the largest target; no point generating anything wider.
     deviceSizes: [640, 828, 1080, 1200, 1920],
