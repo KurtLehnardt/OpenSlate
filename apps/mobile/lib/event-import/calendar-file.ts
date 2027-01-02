@@ -34,7 +34,7 @@ export const ZONE_UNKNOWN = 'Check the time. The file names a time zone that Ope
 export type CalendarFile = { kind: 'events'; items: ReviewItem[]; days: string[]; notes: string[] } | { kind: 'nothing'; message: string }
 
 const LONG_RULE = /(?:^|;)FREQ=(?:DAILY|WEEKLY|MONTHLY|YEARLY)(?:;|$)/i
-const count = (n: number) => n.toLocaleString('en-US')
+const count = (n: number) => new Intl.NumberFormat('en-US').format(n)
 const dayOf = (wall: string) => wall.slice(0, 10)
 const midnight = (day: string) => `${day}T00:00:00`
 

@@ -20,6 +20,7 @@ describe('the privacy policy and what is shared', () => {
     for (const text of [stored, line('| 2027-01-01 | iPhone and iPad app, only in versions with the share sheet'), read('apps/mobile/store/app-privacy.md')]) expect(text).toContain(removed)
     for (const path of ['PRIVACY.md', 'apps/mobile/store/app-privacy.md']) expect(read(path)).not.toContain('seven days at most')
     expect(swift('ios/SharedItems.swift')).toContain('static let maxAge = 7 * 24 * 60 * 60 * 1000')
+    for (const text of [stored, line('| 2027-01-01 | iPhone and iPad app, only in versions with the share sheet')]) expect(text).toContain('a link, text, pictures, a PDF or a calendar file')
     expect(stored).toContain('not in device backups')
     expect(swift('ios/SharedItems.swift')).toContain('try Self.keepOutOfBackups(root)')
   })
@@ -30,7 +31,7 @@ describe('the privacy policy and what is shared', () => {
   })
 
   it('the store answers name it', () => {
-    expect(read('apps/mobile/store/app-privacy.md')).toMatch(/^\| A link, text or pictures that the user shares to OpenSlate [^|]*\| Nowhere by the share sheet/m)
+    expect(read('apps/mobile/store/app-privacy.md')).toMatch(/^\| A link, text, pictures, a PDF or a calendar file that the user shares to OpenSlate [^|]*\| Nowhere by the share sheet/m)
   })
 })
 
@@ -38,7 +39,7 @@ describe('the specification', () => {
   it('has each sentence that the sheet can say', () => {
     const spec = read('docs/specs/share-extension.md')
     const words = [...swift('target/ShareInput.swift').matchAll(/case \.\w+: return "([^"]+)"/g)].map(([, text]) => text.replace('\\(ShareInput.maxPictures)', '6'))
-    expect(words).toHaveLength(8)
+    expect(words).toHaveLength(11)
     for (const text of words) expect(spec).toContain(text)
   })
 })

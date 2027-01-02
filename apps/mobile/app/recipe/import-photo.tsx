@@ -278,10 +278,13 @@ export default function ImportPhotoScreen() {
       running.current = false
       if (!mounted.current) return
       const change = boxAfterPages(text, applied.current, session.get())
-      // Otherwise the box holds what the person wrote, and that stays.
       if (change.kind === 'set') {
         applied.current = change.applied
         words = change.text
+      } else if (change.kind === 'ask') {
+        // The box holds what the person wrote. That stays, and the text of the new pages goes below it.
+        const before = applied.current?.ids ?? []
+        words = `${text.trimEnd()}\n\n${wholeText(session.get().filter((p) => !before.includes(p.id)))}`
       }
     }
     toEvents(words)

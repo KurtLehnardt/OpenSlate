@@ -13,7 +13,6 @@ import type { AppStateName } from '../harness/world'
 import { answerOf, consent, KEY, launch, pinIfAsked, type Fake } from './ai-settings-kit'
 
 const EVENTS = 'Text to read for events'
-const RECIPE = 'Recipe text to import'
 const NO_EVENTS = 'No events were found. Each one needs a date, and a time or a title on the same line.'
 const NEEDS_AI = 'No events were found. Finding chores and list items needs AI, which a parent can set up in Settings.'
 const SCHEDULE = 'Dear families,\n\nDec 12 Winter concert 6:00 PM\nDec 18 Class party 2:00 PM\n\nThank you'
@@ -308,6 +307,15 @@ describe('pictures', () => {
     await settle(app)
     expect([at(app), reads.length, left()]).toEqual(['/event/import', 2, []])
     expect(longText(app, EVENTS)).toContain('2 lb tomatoes')
+  })
+
+  it('that wait below a text that somebody typed: the switch keeps both', async () => {
+    const { app, items } = await open({ seen: SOUP })
+    await share(app, items, 1, picture, picture)
+    await typeLong(app, 'Recipe text read from the photos', 'My own words')
+    await app.press('Events & more')
+    await settle(app)
+    expect(longText(app, EVENTS)).toMatch(/^My own words\n\nTomato soup/)
   })
 })
 
