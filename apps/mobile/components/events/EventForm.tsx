@@ -34,6 +34,7 @@ import { AvatarFace } from '../household/MemberAvatar'
 import { ToggleRow } from '../ui/ToggleRow'
 import { ScreenContainer } from '../layout/ScreenContainer'
 import { editPrompt, modeForButton } from '../../lib/event-edit-prompt'
+import { householdTodayKey, minuteOfDayNow } from '../../lib/dates'
 import { initialFormTime, textToSave } from '../../lib/event-form-values'
 import {
   addDays,
@@ -90,6 +91,8 @@ interface EventFormProps {
   members: Member[]
   /** New event: the 'YYYY-MM-DD' it starts on when `initialValues` names no time (default today). */
   defaultDate?: string
+  /** The zone of "today" and of the hour a new event starts at (default the device's). */
+  householdTimezone?: string
   /**
    * New event: the calendars it can be saved to (OpenSlate first, then the writable device calendars the user
    * chose). The Calendar field shows only when there is more than one.
@@ -147,6 +150,12 @@ function parseDate(iso: string): Date {
   return new Date(iso)
 }
 
+/** The 'HH:MM' that the household's clock shows. */
+function timeNow(householdTimezone?: string): string {
+  const minute = minuteOfDayNow(householdTimezone)
+  return [Math.floor(minute / 60), minute % 60].map((n) => String(n).padStart(2, '0')).join(':')
+}
+
 function formatDisplayDate(date: Date): string {
   const months = [
     'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
@@ -160,6 +169,7 @@ export default function EventForm({
   initialValues,
   members,
   defaultDate,
+  householdTimezone,
   calendarTargets,
   defaultCalendarId,
   fixedCalendar,
@@ -191,9 +201,8 @@ export default function EventForm({
   const saveButtonRef = useRef<View>(null)
   const deleteButtonRef = useRef<View>(null)
 
-  const now = new Date()
-  const defaultStartDate = defaultDate ?? formatDateForInput(now)
-  const defaultStartTime = roundTo5Min(formatTimeForInput(now))
+  // The form's dates and times are the household's wall clock, so "now" is read there too.
+  const today = householdTodayKey(householdTimezone)
 
   // A device event keeps its exact minutes when edited: rounding them would silently move it (23:58 becomes 00:00).
   const keepExactTimes = exactTimes || (isEditing && !!fixedCalendar)
@@ -202,10 +211,10 @@ export default function EventForm({
   const [when, setWhen] = useState(() => {
     const startDate = initialValues?.start_time
       ? formatDateForInput(parseDate(initialValues.start_time))
-      : defaultStartDate
+      : defaultDate ?? today
     const startTime = initialValues?.start_time
       ? initialFormTime(formatTimeForInput(parseDate(initialValues.start_time)), keepExactTimes, roundTo5Min)
-      : defaultStartTime
+      : roundTo5Min(timeNow(householdTimezone))
     // With no end of its own, an event ends an hour after its start: on the day after, when that runs past midnight.
     const hourOn = addMinutesToTime(startTime, 60)
     return initialWhen(
@@ -497,7 +506,7 @@ export default function EventForm({
           </TouchableOpacity>
           {showStartDatePicker && (
             <DateChipStrip
-              anchor={formatDateForInput(new Date())}
+              anchor={today}
               daysBefore={7}
               value={startDate}
               onChange={(val) => {

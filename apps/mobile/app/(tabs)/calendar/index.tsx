@@ -48,6 +48,8 @@ import {
   selectedDayQueryRange,
   weekQueryRange,
 } from '../../../lib/calendar-layout'
+import { dayKeyDate } from '../../../lib/calendar-day-link'
+import { householdTodayKey } from '../../../lib/dates'
 import { afterMidnight, calendarWeekStart, midWeek, startOfWeek } from '../../../lib/calendar-display'
 import { useTodayKey } from '../../../hooks/useTodayKey'
 import { useCalendarDisplay } from '../../../hooks/useCalendarDisplay'
@@ -86,19 +88,21 @@ export default function CalendarScreen() {
   const weather = useWeather()
   // A link to a day (?day=): that day in the day view, from the first render at a cold start.
   const linkedDay = useCalendarDayLink()
+  // Today is the household's in every view, as the events are its wall clock: the device may be in another zone.
+  const timezone = household?.timezone
+  const todayKey = useTodayKey(timezone)
   const [viewType, setViewType] = useState<CalendarViewType>(linkedDay ? 'day' : 'month')
-  const [selectedDate, setSelectedDate] = useState(() => linkedDay ?? new Date())
-  const [currentMonth, setCurrentMonth] = useState(new Date())
+  const [selectedDate, setSelectedDate] = useState(() => linkedDay ?? dayKeyDate(todayKey))
+  const [currentMonth, setCurrentMonth] = useState(() => dayKeyDate(todayKey))
   // Settings > Appearance > Calendar. The week shown is the one holding `weekDay`, so a change of the week start
   // lays the same days out again at once.
   const display = useCalendarDisplay()
   const weekStart = calendarWeekStart(display.weekStart)
-  const [weekDay, setWeekDay] = useState(() => new Date())
+  const [weekDay, setWeekDay] = useState(() => dayKeyDate(todayKey))
   /** Presses of the Today button and returns to Today, so the week and day grids scroll to the current hour again. */
   const [todayRequest, setTodayRequest] = useState(0)
   const currentWeekStart = useMemo(() => startOfWeek(weekDay, weekStart), [weekDay, weekStart])
   // When a midnight passes, what showed today moves on; a day, month or week the person chose stays.
-  const todayKey = useTodayKey()
   const seenToday = useRef(todayKey)
   // A past day a link asked for. A link can reach the app before it is active again after a night, while it still
   // takes that day for today: the day was chosen, so this midnight must not move it on.
@@ -108,7 +112,7 @@ export default function CalendarScreen() {
     const next = afterMidnight(
       { selected: selectedDate, month: currentMonth, week: weekDay },
       seenToday.current,
-      new Date(),
+      dayKeyDate(todayKey),
       weekStart,
       keptDay.current
     )
@@ -125,15 +129,15 @@ export default function CalendarScreen() {
   useEffect(() => setOffer(null), [viewType, shownWeek, showEventForm])
   // The app went back to Today by itself: whoever opens the calendar next finds today, in the view it had.
   const backToToday = useCallback(() => {
-    const now = new Date()
+    const today = dayKeyDate(householdTodayKey(timezone))
     keptDay.current = null
-    setSelectedDate(now)
-    setCurrentMonth(now)
-    setWeekDay(now)
+    setSelectedDate(today)
+    setCurrentMonth(today)
+    setWeekDay(today)
     setOffer(null)
     // The week and day grids move to the current hour too, as after the Today button.
     setTodayRequest((n) => n + 1)
-  }, [])
+  }, [timezone])
   useOnReturnHome(backToToday)
   const handleSelectSlot = useCallback((date: Date, hour: number) => {
     setSelectedDate(date)
@@ -266,7 +270,7 @@ export default function CalendarScreen() {
    * is, else the first day shown. The split view shows the selected day beside whatever month it browses.
    */
   const newEventDay = (): Date => {
-    const days = [selectedDate, new Date()]
+    const days = [selectedDate, dayKeyDate(householdTodayKey(timezone))]
     if (viewType === 'week') {
       const shown = (day: Date) => startOfWeek(day, weekStart).getTime() === currentWeekStart.getTime()
       return days.find(shown) ?? currentWeekStart
@@ -297,12 +301,12 @@ export default function CalendarScreen() {
   // A link opens its day as a double tap on it would, whatever view was open.
   useEffect(() => {
     if (!linkedDay) return
-    keptDay.current = linkedDay < new Date(new Date().setHours(0, 0, 0, 0)) ? linkedDay : null
+    keptDay.current = formatDateForInput(linkedDay) < householdTodayKey(timezone) ? linkedDay : null
     handleOpenDay(linkedDay)
     // Today lists everybody's events, so the day it opens shows everybody's too.
     setStoredFilter([])
     setCurrentMonth(new Date(linkedDay.getFullYear(), linkedDay.getMonth(), 1))
-  }, [linkedDay, handleOpenDay])
+  }, [linkedDay, handleOpenDay, timezone])
   // Back to the month or the week of the day now shown, which may not be the day opened.
   const handleBack = useCallback(() => {
     if (dayOpenedFrom === 'week') setWeekDay(selectedDate)
@@ -382,13 +386,13 @@ export default function CalendarScreen() {
   }, [router])
 
   const handleJumpToToday = useCallback(() => {
-    const today = new Date()
+    const today = dayKeyDate(householdTodayKey(timezone))
     setSelectedDate(today)
     setCurrentMonth(new Date(today.getFullYear(), today.getMonth(), 1))
     setWeekDay(today)
     setOffer(null)
     setTodayRequest((n) => n + 1)
-  }, [])
+  }, [timezone])
 
   const handleMonthChange = useCallback((date: Date) => {
     setCurrentMonth(date)
@@ -603,6 +607,7 @@ export default function CalendarScreen() {
             initialValues={newEventDefaults || undefined}
             // The "+" menu names no time: the form keeps its own, on the day shown here (#482).
             defaultDate={formatDateForInput(newEventDay())}
+            householdTimezone={timezone}
             members={members.map((m) => ({
               id: m.id,
               name: m.name,

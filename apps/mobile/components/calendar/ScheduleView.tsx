@@ -51,7 +51,7 @@ interface ScheduleViewProps {
   /** Draw events that have ended fainter. */
   dimPast?: boolean
   shadeWeekends?: boolean
-  /** Household timezone: `singleDay` matches the month grid's days with it, and `dimPast` reads "now" in it. */
+  /** Household timezone: the days of the events, "Today" and what is past are read in it, as in the month grid. */
   householdTimezone?: string
   /** Pull to refresh: the list is read again (device calendar events are read live). */
   onRefresh?: () => void
@@ -71,19 +71,6 @@ function formatSectionDate(dateStr: string): string {
     'July', 'August', 'September', 'October', 'November', 'December',
   ]
   return `${days[date.getDay()]}, ${months[date.getMonth()]} ${date.getDate()}`
-}
-
-function isSameDay(a: Date, b: Date): boolean {
-  return (
-    a.getFullYear() === b.getFullYear() &&
-    a.getMonth() === b.getMonth() &&
-    a.getDate() === b.getDate()
-  )
-}
-
-function isToday(dateStr: string): boolean {
-  const date = new Date(dateStr + 'T00:00:00')
-  return isSameDay(date, new Date())
 }
 
 /** The days listed: the one before the selected day, the selected day and the 30 after it. */
@@ -117,9 +104,9 @@ export default function ScheduleView({
   const { breakpoint: bp } = useBreakpoint()
   const badgeFont = calendarFontSize(10, bp)
   const isPast = usePastEvents(events, householdTimezone, dimPast)
+  // The day headed "Today" is the household's, as in the month.
+  const todayKey = useTodayKey(householdTimezone)
   // The list draws its rows again when this changes.
-  // The "Today" heading is the device's day (isToday above), so the device's midnight moves it.
-  const todayKey = useTodayKey()
   const drawnWith = useMemo(() => [timeFormat, isPast, shadeWeekends, todayKey], [timeFormat, isPast, shadeWeekends, todayKey])
 
   // Both ways list an event on the days the month grid draws it on (lib/event-days.ts).
@@ -141,7 +128,7 @@ export default function ScheduleView({
 
   const renderSectionHeader = useCallback(
     ({ section }: { section: Section }) => {
-      const today = isToday(section.dateKey)
+      const today = section.dateKey === todayKey
       const weekend = shadeWeekends && isWeekend(new Date(section.dateKey + 'T00:00:00').getDay())
       return (
         <View
@@ -158,7 +145,7 @@ export default function ScheduleView({
         </View>
       )
     },
-    [accent, colors.primaryLight, badgeFont, styles, shadeWeekends]
+    [accent, colors.primaryLight, badgeFont, styles, shadeWeekends, todayKey]
   )
 
   const renderItem = useCallback(

@@ -8,17 +8,19 @@
  */
 import { useCallback, useEffect, useRef } from 'react'
 import type { LayoutChangeEvent, ScrollView } from 'react-native'
+import { minuteOfDayNow } from '../lib/dates'
 
-/** The offset that puts the current hour a little below the top of the grid. */
-export function nowScrollY(hourHeight: number, now: Date): number {
-  return Math.max(0, now.getHours() * hourHeight - 100)
+/** The offset that puts the hour of `minuteOfDay` a little below the top of the grid. */
+export function nowScrollY(hourHeight: number, minuteOfDay: number): number {
+  return Math.max(0, Math.floor(minuteOfDay / 60) * hourHeight - 100)
 }
 
 /**
  * Spread the result onto the ScrollView (`ref` is `scrollRef`). `todayRequest` counts the presses of the Today
- * button and the returns to Today: each new value scrolls to the current hour again.
+ * button and the returns to Today: each new value scrolls to the current hour again. The hour is the one in
+ * `timezone`, the household's, as the grid shows the household's day.
  */
-export function useScrollToNow(hourHeight: number, todayRequest = 0) {
+export function useScrollToNow(hourHeight: number, todayRequest = 0, timezone?: string) {
   const scrollRef = useRef<ScrollView>(null)
   const sizes = useRef({ frame: 0, content: 0 })
   /** The hour height the grid was last placed for (a larger text size makes the hours taller). */
@@ -29,8 +31,8 @@ export function useScrollToNow(hourHeight: number, todayRequest = 0) {
   const scrollToNow = useCallback(() => {
     // A test renderer's stand-in may not implement scrollTo.
     const view = scrollRef.current
-    if (typeof view?.scrollTo === 'function') view.scrollTo({ y: nowScrollY(hourHeight, new Date()), animated: false })
-  }, [hourHeight])
+    if (typeof view?.scrollTo === 'function') view.scrollTo({ y: nowScrollY(hourHeight, minuteOfDayNow(timezone)), animated: false })
+  }, [hourHeight, timezone])
 
   const place = useCallback(() => {
     if (byHand.current || placedFor.current === hourHeight) return

@@ -449,6 +449,7 @@ export default function EventDetailScreen() {
               color: m.color,
               avatar_url: m.avatar_url,
             }))}
+            householdTimezone={timezone}
             isRecurring={isRecurring}
             fixedCalendar={device ? { name: device.calendarName, sourceName: device.sourceName } : undefined}
             repeatReadOnly={device?.repeatLocked ? { description: device.repeatDescription ?? 'Repeats' } : undefined}

@@ -1,4 +1,5 @@
-import React, { useMemo, useCallback, useEffect, useState } from 'react'
+import React, { useMemo, useCallback } from 'react'
+import { formatDateForInput } from '@skylite/shared'
 import {
   View,
   TouchableOpacity,
@@ -14,6 +15,7 @@ import { useLayoutWidth } from '../../hooks/useLayoutWidth'
 import { calendarFontSize, dayColumnWidth } from '../../lib/calendar-layout'
 import { useTimeFormat } from '../../hooks/useTimeFormat'
 import { usePeriodSwipe } from '../../hooks/usePeriodSwipe'
+import { useHouseholdNow } from '../../hooks/useHouseholdNow'
 import { useScrollToNow } from '../../hooks/useScrollToNow'
 import { PERIOD_ACTIONS } from '../../lib/calendar-swipe'
 import { resolveEventColor } from '../../lib/event-colors'
@@ -64,14 +66,6 @@ interface DaySegment {
   height: number
   continuesBefore: boolean
   continuesAfter: boolean
-}
-
-function isSameDay(a: Date, b: Date): boolean {
-  return (
-    a.getFullYear() === b.getFullYear() &&
-    a.getMonth() === b.getMonth() &&
-    a.getDate() === b.getDate()
-  )
 }
 
 /** The event's colour; a repeating meal's swatch key is resolved in the current theme's `palette`. */
@@ -165,13 +159,8 @@ export default function DayView({
     [containerWidth, gutterWidth]
   )
   const memberFont = calendarFontSize(10, bp)
-  const scroll = useScrollToNow(hourHeight, todayRequest)
-  const [currentTime, setCurrentTime] = useState(new Date())
-
-  useEffect(() => {
-    const interval = setInterval(() => setCurrentTime(new Date()), 60000)
-    return () => clearInterval(interval)
-  }, [])
+  const scroll = useScrollToNow(hourHeight, todayRequest, householdTimezone)
+  const now = useHouseholdNow(householdTimezone)
 
   const navigateDay = useCallback(
     (delta: number) => {
@@ -259,10 +248,9 @@ export default function DayView({
     return { allDayEvents: allDay, layoutEvents: computeOverlapLayout(segments) }
   }, [events, selectedDate, hourHeight, minBlockHeight])
 
-  const isToday = isSameDay(selectedDate, new Date())
-  const currentTimeTop = useMemo(() => {
-    return currentTime.getHours() * hourHeight + (currentTime.getMinutes() / 60) * hourHeight
-  }, [currentTime, hourHeight])
+  // The household's day and minute, as the events are its wall clock.
+  const isToday = formatDateForInput(selectedDate) === now.today
+  const currentTimeTop = (now.minute / 60) * hourHeight
 
   return (
     <View style={styles.container} onLayout={onContainerLayout} {...swipe.panHandlers}>

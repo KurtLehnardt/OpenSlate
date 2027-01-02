@@ -133,12 +133,12 @@ it('after midnight a today nobody chose is the new day', async () => {
   expect(await startDate(app)).toBe('Wed, Dec 2, 2026')
 })
 
-it('a household in another time zone than the device: the event is on the day tapped', async () => {
+it('a household in another time zone than the device: the event is on the day tapped, at the hour it is there', async () => {
   const app = await renderApp({ seed: 'household' })
   const repos = await app.repos()
   // Five hours behind this device: the device's midnight of the 10th is still the 9th there.
   await repos.households.update({ timezone: 'Pacific/Honolulu' })
   await app.waitForIdle()
   await app.press(/^December 10, /)
-  expect(await save(app, 'Luau')).toEqual({ start_time: '2026-12-10T09:00:00', end_time: '2026-12-10T10:00:00' })
+  expect(await save(app, 'Luau')).toEqual({ start_time: '2026-12-10T04:00:00', end_time: '2026-12-10T05:00:00' })
 })
