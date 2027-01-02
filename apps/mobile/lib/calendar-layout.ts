@@ -4,7 +4,7 @@
  */
 
 import { formatDateForInput } from '@skylite/shared'
-import { eventDays, isOnDay } from './event-days'
+import { eventDays, isOnDay, type DatedEvent } from './event-days'
 import { DEFAULT_MASTER_WIDTH, DETAIL_MIN_WIDTH, type Breakpoint } from './layout'
 import { parseWallClock } from './wallclock'
 
@@ -243,7 +243,7 @@ export function selectedDayQueryRange(selectedDate: Date, monthRange: DateRange)
  * including the middle days of multi-day events. The month grid takes the days
  * of an event from the same function (lib/event-days.ts). Order is preserved.
  */
-export function eventsOnDay<T extends { start_time: string; end_time?: string }>(
+export function eventsOnDay<T extends DatedEvent>(
   events: T[],
   day: Date,
   householdTimezone?: string,

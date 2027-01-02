@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { toHouseholdTime } from '@skylite/shared'
 import { eventsOnDay } from './calendar-layout'
 import { eventDays, isOnDay } from './event-days'
-import { refreshDeviceTimeZone, toWallClock } from './wallclock'
+import { parseWallClock, refreshDeviceTimeZone, toWallClock } from './wallclock'
 
 vi.mock('expo-calendar', () => ({}))
 const { mapDeviceEvent } = await import('./external-calendar/device/map-event')
@@ -34,7 +34,17 @@ const PAIRS: [name: string, device: string, household: string][] = [
   ['a day behind, over the date line', 'Pacific/Kiritimati', 'Pacific/Honolulu'],
 ]
 
-const EVENTS: [name: string, event: { start_time: string; end_time?: string }, first: string, last: string][] = [
+const EVENTS: [name: string, event: { start_time: string; end_time?: string; all_day?: boolean }, first: string, last: string][] = [
+  ['23:00 to midnight', { start_time: '2027-01-15T23:00:00', end_time: '2027-01-16T00:00:00' }, '2027-01-15', '2027-01-15'],
+  ['to the midnight of the new year', { start_time: '2026-12-31T20:00:00', end_time: '2027-01-01T00:00:00' }, '2026-12-31', '2026-12-31'],
+  ['from midnight to midnight', { start_time: '2027-01-15T00:00:00', end_time: '2027-01-16T00:00:00' }, '2027-01-15', '2027-01-15'],
+  ['two days and a midnight', { start_time: '2027-01-29T18:00:00', end_time: '2027-02-01T00:00:00' }, '2027-01-29', '2027-01-31'],
+  ['a second past midnight', { start_time: '2027-01-15T23:00:00', end_time: '2027-01-16T00:00:01' }, '2027-01-15', '2027-01-16'],
+  ['no longer than the midnight it starts at', { start_time: '2027-01-15T00:00:00', end_time: '2027-01-15T00:00:00' }, '2027-01-15', '2027-01-15'],
+  ['to the midnight that New York and Denver go to summer time after', { start_time: '2027-03-13T22:00:00', end_time: '2027-03-14T00:00:00' }, '2027-03-13', '2027-03-13'],
+  ['all of the day of 23 hours', { start_time: '2027-03-14T00:00:00', end_time: '2027-03-15T00:00:00' }, '2027-03-14', '2027-03-14'],
+  ['all of the day of 25 hours', { start_time: '2027-11-07T00:00:00', end_time: '2027-11-08T00:00:00' }, '2027-11-07', '2027-11-07'],
+  ['all day, with an end at 00:00 of its last day', { start_time: '2027-01-13T00:00:00', end_time: '2027-01-14T00:00:00', all_day: true }, '2027-01-13', '2027-01-14'],
   ['an all-day event of one day', { start_time: '2027-01-13T00:00:00', end_time: '2027-01-13T23:59:59' }, '2027-01-13', '2027-01-13'],
   ['an all-day event of three days', { start_time: '2027-01-30T00:00:00', end_time: '2027-02-01T23:59:59' }, '2027-01-30', '2027-02-01'],
   ['22:30', { start_time: '2027-01-20T22:30:00', end_time: '2027-01-20T23:45:00' }, '2027-01-20', '2027-01-20'],
@@ -64,9 +74,19 @@ describe.each(PAIRS)('the household is %s', (_name, device, household) => {
 
   it('an all-day event of a device calendar keeps its dates', () => {
     deviceIn(device)
-    // EventKit gives the device's midnights.
-    const event = fromDevice({ allDay: true, startDate: new Date(2027, 0, 13).toISOString(), endDate: new Date(2027, 0, 14, 23, 59, 59).toISOString() }, household)
-    expect(eventDays(event, household)).toEqual({ first: '2027-01-13', last: '2027-01-14' })
+    // EventKit gives the device's midnights, and the end as the last second of the last day or as the midnight after it.
+    for (const end of [new Date(2027, 0, 14, 23, 59, 59), new Date(2027, 0, 15)]) {
+      const event = fromDevice({ allDay: true, startDate: new Date(2027, 0, 13).toISOString(), endDate: end.toISOString() }, household)
+      expect(eventDays(event, household)).toEqual({ first: '2027-01-13', last: '2027-01-14' })
+    }
+  })
+
+  it('a timed event of a device calendar that ends at the household’s midnight is on one day', () => {
+    deviceIn(device)
+    const midnight = parseWallClock('2027-01-16T00:00:00', household).getTime()
+    const ending = (at: number) => eventDays(fromDevice({ startDate: new Date(midnight - 3_600_000).toISOString(), endDate: new Date(at).toISOString() }, household), household)
+    expect(ending(midnight)).toEqual({ first: '2027-01-15', last: '2027-01-15' })
+    expect(ending(midnight + 60_000)).toEqual({ first: '2027-01-15', last: '2027-01-16' })
   })
 })
 
@@ -95,6 +115,8 @@ describe('what is read', () => {
     deviceIn('UTC')
     expect(eventDays({ start_time: '2027-01-13T03:30:00Z' }, 'America/New_York')).toEqual({ first: '2027-01-12', last: '2027-01-12' })
     expect(eventDays({ start_time: '2027-01-13T23:30:00+00:00' }, 'Asia/Tokyo')).toEqual({ first: '2027-01-14', last: '2027-01-14' })
+    // 23:00 to midnight in New York.
+    expect(eventDays({ start_time: '2027-01-14T04:00:00Z', end_time: '2027-01-14T05:00:00Z' }, 'America/New_York')).toEqual({ first: '2027-01-13', last: '2027-01-13' })
   })
 
   it('both ends of the days are included', () => {
@@ -115,13 +137,17 @@ it('the device changes its zone while the app is open: the same events stay on t
 
 // --- nothing changes where the two zones are the same -------------------------------------------------------------
 
-/** eventsOnDay as it was before #616, which read the strings as instants of the device. */
+/**
+ * eventsOnDay as it was before #616, which read the strings as instants of the device, with one change since (#622): an
+ * end at midnight no longer counts the day that begins then.
+ */
 function onDayBefore(event: { start_time: string; end_time?: string }, day: Date, zone: string): boolean {
   const read = (iso: string) => toHouseholdTime(new Date(iso), zone)
   const dayStart = new Date(day.getFullYear(), day.getMonth(), day.getDate())
   const dayEnd = new Date(day.getFullYear(), day.getMonth(), day.getDate(), 23, 59, 59)
   const start = read(event.start_time)
   let end = event.end_time ? read(event.end_time) : start
+  if (end > start && event.end_time?.endsWith('T00:00:00')) end = new Date(end.getTime() - 1000)
   if (end < start) end = start
   return start <= dayEnd && end >= dayStart
 }

@@ -4,9 +4,12 @@
  * out. "Running", "next" and "over" compare instants, so they are right across a clock change; days are compared as
  * the wall-clock strings they are stored in, so a long list costs next to nothing.
  */
+import { addDaysTo, eventDays } from '../event-days'
 import { endOf, type EventTimes } from '../past-events'
 import { householdDayWindow, usableZone } from '../taskDay'
 import { isWallClock, parseWallClock, toWallClock } from '../wallclock'
+
+export { addDaysTo }
 
 export interface AgendaEvent extends EventTimes {
   id: string
@@ -61,11 +64,6 @@ const dayOf = (wall: string) => wall.slice(0, 10)
 const midnight = (key: string) => `${key}T00:00:00`
 const utcDay = (key: string) => Date.parse(`${key}T00:00:00Z`)
 
-/** The day `n` days after `key`, by the calendar: a day of 23 or 25 hours counts as one. */
-export function addDaysTo(key: string, n: number): string {
-  return new Date(utcDay(key) + n * DAY_MS).toISOString().slice(0, 10)
-}
-
 /** What the screen reads: today and the next seven days, as wall-clock strings, the end exclusive. */
 export function agendaRange(today: string): { start: string; end: string } {
   return { start: midnight(today), end: midnight(addDaysTo(today, NEXT_DAYS + 1)) }
@@ -84,11 +82,9 @@ const byStart = (a: Entry<AgendaEvent>, b: Entry<AgendaEvent>) =>
   compare(a.start, b.start) || compare(a.end, b.end) || compare(a.event.title, b.event.title) || compare(a.event.id, b.event.id)
 const byEnd = (a: Entry<AgendaEvent>, b: Entry<AgendaEvent>) => compare(a.end, b.end) || byStart(a, b)
 
-/** The last day an event is on: one that ends at midnight ends the day before. */
-function lastDay({ event, start, end }: Entry<AgendaEvent>): string {
-  const day = dayOf(end)
-  return !event.all_day && end === midnight(day) && day > dayOf(start) ? addDaysTo(day, -1) : day
-}
+/** The last day an event is on, by the rule of every view (lib/event-days.ts). Its start has been read by now. */
+const lastDay = ({ event, start, end }: Entry<AgendaEvent>): string =>
+  eventDays({ start_time: start, end_time: end, all_day: event.all_day })!.last
 
 /** Whether an event leaves nothing of the day `key` free: an all-day one, or one from midnight to 23:59 or later. */
 function coversDay({ event, start, end }: Entry<AgendaEvent>, key: string): boolean {

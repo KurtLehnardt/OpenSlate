@@ -83,7 +83,12 @@ const EVENTS: [Event, number[]][] = [
   [event('Late film', '2027-03-23T22:30:00', '2027-03-23T23:45:00'), [23]],
   [event('Early run', '2027-03-24T00:30:00', '2027-03-24T01:00:00'), [24]],
   [event('Party', '2027-03-19T22:30:00', '2027-03-20T00:30:00'), [19, 20]],
-  [event('Brunch', '2027-03-14T11:00:00', '2027-03-14T12:00:00'), [14]],
+  // An end at midnight does not touch the day that begins then (#622).
+  [event('Concert', '2027-03-25T22:00:00', '2027-03-26T00:00:00'), [25]],
+  [event('Night before', '2027-03-13T23:00:00', '2027-03-14T00:00:00'), [13]],
+  [event('Camp', '2027-03-05T17:00:00', '2027-03-08T00:00:00'), [5, 6, 7]],
+  [event('Fasting', '2027-03-27T00:00:00', '2027-03-28T00:00:00'), [27]],
+  [event('Brunch','2027-03-14T11:00:00', '2027-03-14T12:00:00'), [14]],
   [event('Market', '2027-03-28T08:00:00', '2027-03-28T09:00:00'), [28]],
 ]
 
@@ -148,7 +153,7 @@ describe.each(PAIRS)('the household is %s', (_name, device, household) => {
     deviceIn(device)
     const m = mount(monthView(EVENTS.map(([e]) => e), household))
     const bars = Array.from(m.host.querySelectorAll('[aria-label*="multi-day event"]')).map((b) => b.getAttribute('aria-label')!.split(',')[0])
-    expect(new Set(bars)).toEqual(new Set(['Ski trip', 'Party']))
+    expect(new Set(bars)).toEqual(new Set(['Ski trip', 'Party', 'Camp']))
   })
 })
 

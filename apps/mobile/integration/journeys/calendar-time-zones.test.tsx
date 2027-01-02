@@ -20,6 +20,7 @@ const launch = (timezone: string) =>
       await own('Late film', '2026-12-02T22:30:00', '2026-12-02T23:45:00')
       await own('Early run', '2026-12-10T00:30:00', '2026-12-10T01:00:00')
       await own('Party', '2026-12-05T22:00:00', '2026-12-06T01:00:00')
+      await own('Concert', '2026-12-08T22:00:00', '2026-12-09T00:00:00')
       await ctx.repos.icsSubscriptions.create(
         { id: 'ics-holidays', household_id: ID.household, url: 'https://example.test/holidays.ics', name: 'Holidays', color: MEMBER_COLORS[1], memberIds: [] },
         { body: HOLIDAY, etag: '"1"', lastModified: null, at: '2026-12-01T13:55:00.000Z' }
@@ -35,7 +36,7 @@ const launch = (timezone: string) =>
     },
   })
 
-const TITLES = ['Birthday', 'Late film', 'Early run', 'Party', 'Soccer', 'Piano', 'Dentist', 'Work trip', 'Book fair', 'Bake sale', 'Holiday']
+const TITLES = ['Birthday', 'Late film', 'Early run', 'Party', 'Concert', 'Soccer', 'Piano', 'Dentist', 'Work trip', 'Book fair', 'Bake sale', 'Holiday']
 const LAST = 12
 const listed = () => TITLES.filter((title) => document.querySelector(`[data-app-root] [aria-label^="${title}, "]:not([aria-label*="multi-day event"])`) !== null)
 
@@ -50,7 +51,7 @@ async function daysOf(show: (day: number) => Promise<void>): Promise<Record<stri
 }
 
 const WRITTEN = {
-  Birthday: [9], 'Late film': [2], 'Early run': [10], Party: [5, 6], Soccer: [2], Piano: [1],
+  Birthday: [9], 'Late film': [2], 'Early run': [10], Party: [5, 6], Concert: [8], Soccer: [2], Piano: [1],
   // No zone of its own: 10:00 on the 3rd, wherever the household is.
   'Bake sale': [3],
   // All day: their dates, whatever the zones are.

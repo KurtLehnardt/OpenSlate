@@ -30,6 +30,14 @@ describe('R5 read-only detail wording', () => {
     })
   })
 
+  it('an event that ends at midnight names the day it is on, as the calendar shows it', () => {
+    expect(describeExternalWhen({ start_time: '2026-12-01T23:00:00', end_time: '2026-12-02T00:00:00' }, hhmm12)).toEqual({
+      date: 'Tuesday, December 1, 2026',
+      time: '11:00 PM - 12:00 AM',
+    })
+    expect(describeExternalWhen({ start_time: '2026-12-01T23:00:00', end_time: '2026-12-02T00:30:00' }, hhmm12).date).toBe('Tuesday, December 1, 2026 to Wednesday, December 2, 2026')
+  })
+
   it('says it cannot be edited', () => {
     expect(EXTERNAL_DETAIL_NOTE).toMatch(/cannot be edited/)
   })

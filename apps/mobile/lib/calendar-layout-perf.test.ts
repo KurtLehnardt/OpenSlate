@@ -67,7 +67,8 @@ describe('household time conversion cost (the month grid, every render pass)', (
   })
 
   it('gives the same days as before (NPT, +5:45)', () => {
-    expect(eventDays({ start_time: '2027-01-10T18:14:00.000Z', end_time: '2027-01-10T18:15:00.000Z' }, TZ)).toEqual({ first: '2027-01-10', last: '2027-01-11' })
+    // Midnight there is 18:15 UTC.
+    expect(eventDays({ start_time: '2027-01-10T18:14:00.000Z', end_time: '2027-01-10T18:16:00.000Z' }, TZ)).toEqual({ first: '2027-01-10', last: '2027-01-11' })
   })
 })
 
