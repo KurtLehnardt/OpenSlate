@@ -3,9 +3,9 @@ import {
   adjacentMonthQueryRanges,
   eventsOnDay,
   monthQueryRange,
-  toHouseholdDate,
   wallClockRange,
 } from './calendar-layout'
+import { eventDays } from './event-days'
 import { parseWallClock } from './wallclock'
 
 /** Counts `new Intl.DateTimeFormat(...)` calls while `fn` runs; the real class does the work. */
@@ -46,27 +46,28 @@ describe('household time conversion cost (the month grid, every render pass)', (
     const events = monthOfEvents()
     const built = countFormatters(() => {
       // What MonthView's `resolved` pass does: start and end of every event.
-      for (const e of events) {
-        toHouseholdDate(e.start_time, TZ)
-        toHouseholdDate(e.end_time, TZ)
-      }
+      for (const e of events) eventDays(e, TZ)
     })
     // Before: 600 per pass, and a month change ran several passes (each provider's answer, the local events).
     expect(built).toBeLessThanOrEqual(1)
   })
 
+  it('the wall-clock strings that the views get need none at all', () => {
+    const events = monthOfEvents().map((e) => ({ start_time: e.start_time.slice(0, 19), end_time: e.end_time.slice(0, 19) }))
+    expect(countFormatters(() => events.forEach((e) => eventDays(e, 'Asia/Yangon')))).toBe(0)
+  })
+
   it('the split view day pane reuses it too', () => {
     const events = monthOfEvents()
-    toHouseholdDate(events[0].start_time, TZ) // warm the zone's formatter, so this test does not depend on the one above
+    eventDays(events[0], TZ) // warm the zone's formatter, so this test does not depend on the one above
     const built = countFormatters(() => {
       for (let d = 1; d <= 31; d++) eventsOnDay(events, new Date(2027, 0, d), TZ)
     })
     expect(built).toBe(0)
   })
 
-  it('gives the same wall clock as before (NPT, +5:45)', () => {
-    const d = toHouseholdDate('2027-01-10T00:15:00.000Z', TZ)
-    expect([d.getFullYear(), d.getMonth() + 1, d.getDate(), d.getHours(), d.getMinutes()]).toEqual([2027, 1, 10, 6, 0])
+  it('gives the same days as before (NPT, +5:45)', () => {
+    expect(eventDays({ start_time: '2027-01-10T18:14:00.000Z', end_time: '2027-01-10T18:15:00.000Z' }, TZ)).toEqual({ first: '2027-01-10', last: '2027-01-11' })
   })
 })
 
