@@ -1,8 +1,8 @@
 /**
  * Runs one of the app's pure TypeScript modules in plain Node: `node run-ts.cjs ./script.ts`.
  *
- * For tests that must be able to stop the code they try: a loop that never ends blocks a vitest worker for good, but a
- * child process can be killed. Only for modules that do not load React Native.
+ * For tests with a hard time limit: a child process can be stopped from outside, a vitest worker cannot. Only for modules
+ * that do not load React Native.
  */
 const { readFileSync } = require('node:fs')
 const { resolve } = require('node:path')

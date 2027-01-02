@@ -1,7 +1,6 @@
 /**
- * Limits for repeat rules. rrule searches for the next date without a limit of its own, so a rule that has none can keep
- * it busy for ever. Every way in which the app reads a rule is tried here with a generated set of rules, in a child process
- * that is stopped when it does not come back (a loop that never ends would block vitest itself).
+ * The limits for repeat rules: which values a rule may have, and how many steps, dates and days are looked at. Every way in
+ * which the app reads a rule is tried here with a generated set of rules, in a child process with a time limit.
  */
 import { spawnSync } from 'node:child_process'
 import { readdirSync, readFileSync } from 'node:fs'
@@ -15,7 +14,7 @@ import type { RuleResult } from './testing/rule-child'
 const MOBILE = join(dirname(fileURLToPath(import.meta.url)), '..')
 const LIMIT_MS = perfBudget(60_000)
 
-/** What the calendar shows in January 2027 for each rule and start. Throws with the rule that did not come back. */
+/** What the app reads from each rule and start in January 2027. Throws with the rule that went over the time limit. */
 function inChild(rules: [string, string][]): RuleResult[] {
   const child = spawnSync(process.execPath, ['lib/testing/run-ts.cjs', 'lib/testing/rule-child.ts'], {
     cwd: MOBILE,
@@ -68,7 +67,7 @@ function generated(): [string, string][] {
 
 const MONDAY = '2027-01-04T09:00:00'
 
-describe('a rule that cannot match, or has no limit', () => {
+describe('a rule outside the limits', () => {
   it.each([
     ['every 24 hours at another hour', 'FREQ=HOURLY;INTERVAL=24;BYHOUR=5'],
     ['every 2 hours at an odd distance', 'FREQ=HOURLY;INTERVAL=2;BYHOUR=10,12'],
@@ -77,7 +76,7 @@ describe('a rule that cannot match, or has no limit', () => {
     ['every minute at another minute', 'FREQ=MINUTELY;INTERVAL=60;BYMINUTE=5'],
     ['every second at another second', 'FREQ=SECONDLY;INTERVAL=60;BYSECOND=5'],
     ['an interval that is no number', 'FREQ=YEARLY;INTERVAL=x'],
-    ['an interval without end', `FREQ=DAILY;INTERVAL=${'9'.repeat(400)}`],
+    ['an interval of 400 digits', `FREQ=DAILY;INTERVAL=${'9'.repeat(400)}`],
     ['an interval backwards', 'FREQ=MONTHLY;INTERVAL=-1'],
     ['every 7 days on another weekday', 'FREQ=DAILY;INTERVAL=7;BYDAY=TU'],
     ['29 February every 4 years from an odd year', 'FREQ=YEARLY;INTERVAL=4;BYMONTH=2;BYMONTHDAY=29'],
@@ -88,7 +87,7 @@ describe('a rule that cannot match, or has no limit', () => {
     expect(feed).toEqual([MONDAY])
   }, LIMIT_MS * 2)
 
-  it('no generated rule keeps the app busy', () => {
+  it('every generated rule is read within the time limit', () => {
     const rules = generated().filter((_, i) => i % EVERY === 0)
     expect(rules.length).toBeGreaterThan(5000 / EVERY)
     const slowest = inChild(rules)
@@ -139,6 +138,33 @@ describe('rules as real calendars send them', () => {
       expect(shown[i].event, rule).toEqual(plain)
       expect(shown[i].feed, rule).toEqual(plain)
       if (!/BYMONTHDAY=29/.test(rule)) expect(plain.length, rule).toBeGreaterThan(0)
+    }
+  }, LIMIT_MS * 2)
+})
+
+describe('a rule text with a start and a time zone of its own', () => {
+  const OWN = 'DTSTART;TZID=America/New_York:20190615T090700'
+  const START = '2019-06-15T09:07:00'
+  /** Before the rule, after it, and as parts of it. */
+  const withOwn = (rule: string) => [`${OWN}\nRRULE:${rule}`, `${rule}\n${OWN}`, `${rule};${OWN}`]
+
+  it.each([
+    'FREQ=DAILY',
+    'FREQ=WEEKLY;INTERVAL=2;BYDAY=TU,SA',
+    'FREQ=MONTHLY',
+    'FREQ=MONTHLY;BYDAY=-1FR',
+    'FREQ=YEARLY;BYMONTH=1;BYMONTHDAY=5',
+    'FREQ=HOURLY;INTERVAL=8',
+    'FREQ=DAILY;COUNT=3000',
+    'FREQ=WEEKLY;UNTIL=20270120T235959Z',
+    `FREQ=WEEKLY;COUNT=99999999;BYDAY=SU,MO,TU,WE,TH,FR,SA;BYHOUR=${[...Array(24).keys()]};BYMINUTE=0,15,30,45`,
+  ])('%s: the start of the event or task counts, as without them', (rule) => {
+    const [plain, ...own] = inChild([rule, ...withOwn(rule)].map((r) => [r, START]))
+    expect(plain.event.length).toBeGreaterThan(0)
+    expect(plain.parsed).toEqual(plain.event)
+    for (const [i, result] of own.entries()) {
+      expect({ ...result, ms: 0 }, withOwn(rule)[i]).toEqual({ ...plain, ms: 0 })
+      expect(result.ms, withOwn(rule)[i]).toBeLessThan(perfBudget(3000))
     }
   }, LIMIT_MS * 2)
 })

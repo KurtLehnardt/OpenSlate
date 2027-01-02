@@ -193,8 +193,8 @@ export function expandEventRows<T extends EventRecord>(rows: readonly T[], start
  *
  * An hourly series moves by whole days that are also whole periods.
  *
- * COUNT rules (the count runs from the real start) and rules with their own
- * DTSTART are returned unchanged, as is any rule that cannot be used.
+ * COUNT rules (the count runs from the real start) are returned unchanged, as
+ * is any rule that cannot be used.
  */
 export function fastForwardSeries(rule: string, start: string, from: Date): { rule: string; start: string } {
   const same = { rule, start }
@@ -205,7 +205,7 @@ export function fastForwardSeries(rule: string, start: string, from: Date): { ru
   } catch {
     return same
   }
-  if (opts.count != null || opts.dtstart || opts.tzid) return same
+  if (opts.count != null) return same
   if (from.getTime() <= dt.getTime()) return same
   const interval = Math.max(1, opts.interval ?? 1)
   const derived = !(opts.byweekno || opts.byyearday || opts.bymonthday || opts.byweekday || opts.byeaster)

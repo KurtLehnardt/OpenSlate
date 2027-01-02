@@ -1,10 +1,12 @@
 /**
- * The one place that lets rrule search for dates.
+ * The one place that lets rrule search for dates, with the same limits for every rule.
  *
- * rrule looks for the next date without a limit of its own: in hours until one fits BYHOUR, and in days until the year
- * 9999. A rule can come from a subscribed calendar, a file, another device or a backup, so it is checked first
- * (assertUsableRule), and then it is never followed beyond the end of the window that is asked for, nor for more than
- * MAX_RULE_STEPS steps. A rule that is refused throws; the callers then show the event once, or leave the repeat out.
+ * A rule is checked first (assertUsableRule): its values must be in range and it must be able to match. Then it is
+ * followed to the end of the window that is asked for, for MAX_RULE_STEPS steps at most. A rule that is refused throws;
+ * the callers then show the event once, or leave the repeat out.
+ *
+ * A rule begins when its event or task does, which the caller gives as a wall clock. A start or a time zone that the rule
+ * has of its own is not used.
  */
 import { RRule, type Options } from 'rrule'
 
@@ -90,10 +92,13 @@ export function assertUsableRule(rule: RuleOptions, start?: Date): void {
   }
 }
 
-/** A rule's text, with or without "RRULE:". Throws when it cannot be read or used (assertUsableRule). */
+/**
+ * A rule's text, with or without "RRULE:", and without a start or time zone that it has of its own. Throws when it cannot
+ * be read or used (assertUsableRule).
+ */
 export function readRule(text: string, start?: Date): RuleOptions {
   if (text.length > MAX_RULE_CHARS) throw new Error('rule too long')
-  const rule = RRule.parseString(text)
+  const rule: RuleOptions = { ...RRule.parseString(text), dtstart: null, tzid: null }
   assertUsableRule(rule, start)
   return rule
 }
@@ -113,7 +118,7 @@ export interface RuleDatesOptions {
 const WINDOW_DONE = new Error('the window is done')
 
 function search(rule: RuleOptions, start: Date, from: Date, to: Date, maxSteps: number, { limit = MAX_DATES, outOfTime }: RuleDatesOptions): Date[] {
-  const series = new RRule({ ...rule, dtstart: start }, true)
+  const series = new RRule({ ...rule, dtstart: start, tzid: null }, true)
   const freq = rule.freq!
   const interval = rule.interval ?? 1
   const values = LISTS.reduce((n, name) => n + list<unknown>(rule[name]).length, 0)
@@ -126,7 +131,7 @@ function search(rule: RuleOptions, start: Date, from: Date, to: Date, maxSteps: 
   const needed = stepsTo(to)
   const askEvery = Math.min(500, Math.max(1, Math.floor(20_000 / work)))
 
-  // rrule reads `interval` once at the beginning and twice in every step: the only place to stop a search without a match.
+  // rrule reads `interval` once at the beginning and twice in every step, so the steps are counted here.
   let reads = 0
   Object.defineProperty(series.options, 'interval', {
     get() {
