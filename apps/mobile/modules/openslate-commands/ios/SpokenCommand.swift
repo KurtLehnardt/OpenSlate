@@ -30,7 +30,7 @@ public struct SpokenCommand {
   }
 
   /// The same in every step of a conversation, and so is the time: "tomorrow" is the day after the one when it was said.
-  public let id = UUID().uuidString
+  public private(set) var id = UUID().uuidString
   let createdAt = Date()
   let kind: String
   let values: [String: Any]
@@ -44,6 +44,27 @@ public struct SpokenCommand {
     self.values = values
     self.adds = adds
     self.source = source
+  }
+
+  /// The same wish again. Siri AI may repeat a request after an error, and "saved for later" is one for it. While a command
+  /// with the same words still waits, this one takes its id, so that the command layer writes once. Without one, or when
+  /// that one is done, this is a wish of its own.
+  public func orWaiting() -> SpokenCommand { orWaiting(in: CommandBridge.shared.queue) }
+
+  func orWaiting(in queue: CommandQueue) -> SpokenCommand {
+    guard let waiting = queue.waiting(where: isSaid(in:)) else { return self }
+    var same = self
+    same.id = waiting
+    return same
+  }
+
+  /// Whether an envelope holds this kind of command with the same words, apart from capitals and spaces around them.
+  private func isSaid(in envelope: String) -> Bool {
+    guard let fields = try? JSONSerialization.jsonObject(with: Data(envelope.utf8)) as? [String: Any], var command = fields["command"] as? [String: Any],
+      command.removeValue(forKey: "kind") as? String == kind, command.count == values.count
+    else { return false }
+    func plain(_ value: Any?) -> String? { (value as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+    return values.allSatisfy { key, value in plain(value).map { $0 == plain(command[key]) } ?? false }
   }
 
   /// The Envelope of lib/commands/types.ts, as JSON. `more` are values of this step.

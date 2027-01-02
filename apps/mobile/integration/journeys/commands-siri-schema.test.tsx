@@ -17,7 +17,7 @@ let stop = (): void => undefined
 // Before the harness looks for listeners that were left.
 afterEach(() => stop())
 
-async function start(): Promise<{ app: App; queue: FakeQueue; siri: (n: number, title: string) => Promise<{ sentence: string | null; done: boolean }> }> {
+async function start(): Promise<{ app: App; queue: FakeQueue; siri: (n: number, title: string, opts?: { saved?: boolean }) => Promise<{ sentence: string | null; done: boolean }> }> {
   const queue = fakeQueue()
   let deliver!: (request: { id: string; kind: string; payload: string }) => void
   const native = {
@@ -36,10 +36,10 @@ async function start(): Promise<{ app: App; queue: FakeQueue; siri: (n: number, 
   return {
     app,
     queue,
-    async siri(n, title) {
+    async siri(n, title, opts) {
       const text = spoken(n, title)
       const before = queue.said.length
-      deliver({ id: queue.intent(id(n), text), kind: 'command', payload: text })
+      deliver({ id: queue.intent(id(n), text, opts), kind: 'command', payload: text })
       for (let i = 0; queue.said.length === before && i < 5000; i++) await new Promise<void>((done) => setImmediate(done))
       await app.waitForIdle()
       return { sentence: queue.said.at(-1)!.sentence, done: queue.done.at(-1)! }
@@ -65,6 +65,9 @@ describe('a reminder that Siri AI makes in OpenSlate', () => {
     const { endBackupJob, tryStartBackupJob } = await import('../../lib/backup/busy')
     expect(tryStartBackupJob('backup')).toBe(true)
     expect(await siri(1, 'milk')).toEqual({ sentence: 'I saved that. OpenSlate will add it when it opens next.', done: false })
+    // Siri tries again: the same wish has the same id (orWaiting in SpokenCommand.swift), and so the same file.
+    expect((await siri(1, 'milk', { saved: false })).done).toBe(false)
+    expect(queue.files).toHaveLength(1)
     expect(app.db.all('SELECT text FROM list_items')).toEqual([])
     endBackupJob('backup')
     for (let i = 0; queue.files.length > 0 && i < 5000; i++) await new Promise<void>((done) => setImmediate(done))

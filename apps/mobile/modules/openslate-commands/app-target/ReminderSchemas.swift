@@ -13,8 +13,8 @@ import UIKit
 /// it extracts the metadata, and not when it compiles.
 ///
 /// WHAT IOS LEARNS OF THE HOUSEHOLD: the sentence of the command layer, which names the list, as "Add to Groceries" says it
-/// too. No entity holds anything that is stored: the list has a fixed name, and the only item that is ever given out is the
-/// one that was just said. Nothing is put into the search index (docs/specs/smart-home.md, 5.8 and decision 3).
+/// too. No entity holds anything that is stored: the list has a fixed name, and the only items that are ever given out are the
+/// last few that were just said. Nothing is put into the search index (docs/specs/smart-home.md, 5.8 and decision 3).
 @available(iOS 27.0, *)
 @AppIntent(schema: .reminders.createReminder)
 struct AddGroceryItemIntent {
@@ -42,14 +42,16 @@ struct AddGroceryItemIntent {
   }
 
   /// The result says that the item exists. So whatever was not written ends as an error, with the sentence that says why.
+  /// `list` is not looked at: GroceryListQuery finds only the groceries. Without one it may be any list, and "Add butter in
+  /// OpenSlate" needs that to work.
   @MainActor
   func perform() async throws -> some IntentResult & ReturnsValue<GroceryItemEntity> & ProvidesDialog {
     if hasMore { throw NotAdded(sentence: "OpenSlate can only add a name to the grocery list, without a date, a note or anything else. Nothing was added.") }
-    let command = SpokenCommand("grocery.add", ["items": title], adds: true)
+    let command = SpokenCommand("grocery.add", ["items": title], adds: true).orWaiting()
     let end = await command.end(start: { _ = (UIApplication.shared.delegate as? AppDelegate)?.startReactHost() })
     guard end.done else { throw NotAdded(sentence: end.sentence) }
     let item = GroceryItemEntity(id: command.id, title: title)
-    GroceryItemQuery.last = item
+    GroceryItemQuery.keep(item)
     return .result(value: item, dialog: "\(end.sentence)")
   }
 }
@@ -146,16 +148,18 @@ struct GroceryItemEntity {
   var displayRepresentation: DisplayRepresentation { DisplayRepresentation(title: "\(title)", subtitle: "Groceries") }
 }
 
-/// Gives back the last item that was said, in case iOS asks for it again while it answers. It is only in the memory of the
-/// app. Every other item is not found: what is on the list stays in the app.
+/// Gives back the last few items that were said, in case iOS asks for them again while it answers: one sentence can become
+/// several calls. They are only in the memory of the app. Every other item is not found: what is on the list stays in the app.
 @available(iOS 27.0, *)
 struct GroceryItemQuery: EntityQuery {
-  @MainActor static var last: GroceryItemEntity?
+  static let limit = 10
+  @MainActor private static var last: [GroceryItemEntity] = []
 
   @MainActor
-  func entities(for identifiers: [String]) async throws -> [GroceryItemEntity] {
-    [Self.last].compactMap { $0 }.filter { identifiers.contains($0.id) }
-  }
+  static func keep(_ item: GroceryItemEntity) { last = (last.filter { $0.id != item.id } + [item]).suffix(limit) }
+
+  @MainActor
+  func entities(for identifiers: [String]) async throws -> [GroceryItemEntity] { Self.last.filter { identifiers.contains($0.id) } }
 }
 
 // MARK: - Demanded by the schema, and never there

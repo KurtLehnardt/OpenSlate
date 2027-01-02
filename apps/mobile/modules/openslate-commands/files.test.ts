@@ -116,7 +116,9 @@ describe('openslate-commands native files', () => {
     const trial = code('app-target/ReminderSchemas.swift')
     expect(trial.match(/@AppIntent\(.*/g)).toEqual(['@AppIntent(schema: .reminders.createReminder)'])
     // The same command as "Add to Groceries" sends.
-    expect(trial).toContain('SpokenCommand("grocery.add", ["items": title], adds: true)')
+    expect(trial).toContain('SpokenCommand("grocery.add", ["items": title], adds: true).orWaiting()')
+    // Only the trial takes a second call for the same wish.
+    for (const file of ['GroceryIntents', 'EventIntents', 'TodayIntents']) expect(code(`app-target/${file}.swift`)).not.toContain('orWaiting')
     expect(trial.match(/SpokenCommand\(/g)).toHaveLength(1)
     expect(trial).not.toMatch(/CommandBridge|CommandQueue|isProtectedDataAvailable/)
     // Refused before the command, and a result only for what was done.
