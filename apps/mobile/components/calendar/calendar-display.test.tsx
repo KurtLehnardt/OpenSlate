@@ -78,7 +78,8 @@ vi.mock('../../hooks/usePeriodSwipe', () => ({ usePeriodSwipe: () => ({ panHandl
 vi.mock('../../hooks/useTimeFormat', () => {
   const formatTimeRange = () => 'times'
   const formatHour = (n: number) => `${n}h`
-  return { useTimeFormat: () => ({ preference: '24h', formatTimeRange, formatHour }) }
+  const formatTime = () => 'time'
+  return { useTimeFormat: () => ({ preference: '24h', formatTime, formatTimeRange, formatHour }) }
 })
 
 const { default: MonthView } = await import('./MonthView')

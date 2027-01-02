@@ -1,4 +1,4 @@
-import React, { useMemo, useCallback, useRef, useEffect, useState } from 'react'
+import React, { useMemo, useCallback, useEffect, useState } from 'react'
 import {
   View,
   TouchableOpacity,
@@ -14,6 +14,7 @@ import { useLayoutWidth } from '../../hooks/useLayoutWidth'
 import { calendarFontSize, dayColumnWidth } from '../../lib/calendar-layout'
 import { useTimeFormat } from '../../hooks/useTimeFormat'
 import { usePeriodSwipe } from '../../hooks/usePeriodSwipe'
+import { useScrollToNow } from '../../hooks/useScrollToNow'
 import { PERIOD_ACTIONS } from '../../lib/calendar-swipe'
 import { resolveEventColor } from '../../lib/event-colors'
 import { isWeekend } from '../../lib/calendar-display'
@@ -52,6 +53,8 @@ interface DayViewProps {
   dimPast?: boolean
   shadeWeekends?: boolean
   householdTimezone?: string
+  /** Counts the presses of the Today button; a new value scrolls the grid to the current hour. */
+  todayRequest?: number
 }
 
 /** An event clipped to the rendered day. See WeekView for the same shape. */
@@ -133,6 +136,7 @@ export default function DayView({
   dimPast = false,
   shadeWeekends = false,
   householdTimezone,
+  todayRequest,
 }: DayViewProps) {
   // Measured container width, so blocks stay correct inside a pane.
   const [containerWidth, onContainerLayout] = useLayoutWidth()
@@ -161,19 +165,8 @@ export default function DayView({
     [containerWidth, gutterWidth]
   )
   const memberFont = calendarFontSize(10, bp)
-  const scrollRef = useRef<ScrollView>(null)
+  const scroll = useScrollToNow(hourHeight, todayRequest)
   const [currentTime, setCurrentTime] = useState(new Date())
-
-  useEffect(() => {
-    const now = new Date()
-    const scrollY = Math.max(0, now.getHours() * hourHeight - 100)
-    const timer = setTimeout(() => {
-      // Gone after unmount, and a test renderer's stand-in may not implement scrollTo.
-      const view = scrollRef.current
-      if (typeof view?.scrollTo === 'function') view.scrollTo({ y: scrollY, animated: false })
-    }, 100)
-    return () => clearTimeout(timer)
-  }, [hourHeight])
 
   useEffect(() => {
     const interval = setInterval(() => setCurrentTime(new Date()), 60000)
@@ -327,7 +320,14 @@ export default function DayView({
       )}
 
       {/* Time grid */}
-      <ScrollView ref={scrollRef} style={styles.scrollArea} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        ref={scroll.scrollRef}
+        onLayout={scroll.onLayout}
+        onContentSizeChange={scroll.onContentSizeChange}
+        onScrollBeginDrag={scroll.onScrollBeginDrag}
+        style={styles.scrollArea}
+        showsVerticalScrollIndicator={false}
+      >
         <View style={[styles.gridContainer, { height: totalHeight }]}>
           {/* Hour lines */}
           {Array.from({ length: 24 }, (_, hour) => (

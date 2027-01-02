@@ -82,6 +82,59 @@ export function calendarFontSize(size: number, bp: Breakpoint): number {
   return bp === 'compact' ? size : Math.max(size, MIN_LARGE_FONT)
 }
 
+/** Advance widths of the system font as parts of the font size, measured roughly and on the generous side. */
+const ADVANCE: Record<string, number> = { ':': 0.28, ' ': 0.26, '.': 0.28, t: 0.38, o: 0.58, A: 0.68, P: 0.65, M: 0.87 }
+const DIGIT_ADVANCE = 0.64
+const OTHER_ADVANCE = 0.62
+
+/** About how wide `text` is in points. */
+export function timeTextWidth(text: string, fontSize: number): number {
+  let width = 0
+  for (const char of text) width += /\d/.test(char) ? DIGIT_ADVANCE : (ADVANCE[char] ?? OTHER_ADVANCE)
+  return width * fontSize
+}
+
+/** Lines `text` takes in `width` points when it breaks at spaces; 0 when one of its words does not fit a line. */
+export function wrappedLines(text: string, width: number, fontSize: number): number {
+  let lines = 1
+  let line = ''
+  for (const word of text.split(/\s+/)) {
+    if (timeTextWidth(word, fontSize) > width) return 0
+    const longer = line ? `${line} ${word}` : word
+    if (timeTextWidth(longer, fontSize) <= width) line = longer
+    else {
+      lines += 1
+      line = word
+    }
+  }
+  return lines
+}
+
+/** A week block's left stripe and padding, which its text does not get. */
+const BLOCK_SIDES = 11
+/** A week block's padding above and below, and the gap over the time. */
+const BLOCK_ENDS = 9
+const BLOCK_TITLE_FONT = 11
+const LINE_HEIGHT = 1.2
+
+/**
+ * Lines for the time under the title of a week view block: 1 or 2, or 0 when the whole time does not fit. A time
+ * that is cut short says less than none, and the block's place in the grid already shows it.
+ * `scale` is how much larger the text is drawn (the text size setting times Dynamic Type).
+ */
+export function weekTimeLines(
+  text: string,
+  block: { width: number; height: number; fontSize: number; scale: number },
+): 0 | 1 | 2 {
+  const font = block.fontSize * block.scale
+  const needed = wrappedLines(text, block.width - BLOCK_SIDES, font)
+  const room = Math.floor(
+    (block.height - BLOCK_ENDS - BLOCK_TITLE_FONT * block.scale * LINE_HEIGHT) / (font * LINE_HEIGHT),
+  )
+  if (needed === 0 || needed > room || needed > 2) return 0
+  return needed === 1 ? 1 : 2
+}
+
 /**
  * Master (month grid) width for the expanded calendar TwoPane: everything
  * except the minimum detail pane (plus 1pt for the hairline divider), so the

@@ -4,7 +4,7 @@
  */
 import { act } from 'react'
 import { expect, it } from 'vitest'
-import { accessibilityTap } from '../../components/testing/rn-dom-mock'
+import { accessibilityTap, layout } from '../../components/testing/rn-dom-mock'
 import { renderApp, type App } from '../harness/app'
 
 const slot = (day: string, hour: string) => new RegExp(`^Create event on ${day} at ${hour.replace(' ', '(:00)? ')}$`)
@@ -45,6 +45,22 @@ it.each(['ipad', 'iphone'] as const)('%s: a tap on a slot offers a new event the
   })
   // The offer went when the form opened; the day stays selected.
   expect([offer(app), selected(app)]).toEqual([null, ['Open Friday, December 4']])
+})
+
+it.each(['Week view', 'Day view'])('%s opens at the current hour once it is laid out, and Today goes back to it', async (view) => {
+  const app = await renderApp({ seed: 'household', device: 'ipad' })
+  await app.press(view)
+  type Grid = HTMLElement & { __onScrollBeginDrag?: () => void; __onContentSizeChange?: (w: number, h: number) => void }
+  const grid = Array.from(document.querySelectorAll<Grid>('div')).find((el) => el.__onScrollBeginDrag)!
+  const scrolls = () => app.natives.scrolls.map((c) => c.args[0])
+  app.natives.scrolls.length = 0
+  act(() => {
+    layout(grid, 700, 800)
+    grid.__onContentSizeChange?.(700, 1440)
+  })
+  expect(scrolls()).toEqual([{ y: 440, animated: false }])
+  await app.press('Jump to today')
+  expect(scrolls()).toEqual([{ y: 440, animated: false }, { y: 440, animated: false }])
 })
 
 it('a new event at 11 PM ends at midnight of the next day', async () => {

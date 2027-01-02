@@ -1,4 +1,4 @@
-import React, { useMemo, useCallback, useRef, useEffect, useState } from 'react'
+import React, { useMemo, useCallback, useEffect, useState } from 'react'
 import { formatDateForInput } from '@skylite/shared'
 import {
   View,
@@ -6,6 +6,7 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
+  useWindowDimensions,
   type StyleProp,
   type ViewStyle,
 } from 'react-native'
@@ -15,9 +16,11 @@ import { useAppTheme, readableOnLoose, withAlpha, type Palette } from '../../the
 import { useTextSize } from '../ui/Text'
 import { useBreakpoint } from '../../hooks/useBreakpoint'
 import { useLayoutWidth } from '../../hooks/useLayoutWidth'
-import { calendarFontSize, dayColumnWidth, FLOATING_BUTTON_CLEARANCE } from '../../lib/calendar-layout'
+import { calendarFontSize, dayColumnWidth, FLOATING_BUTTON_CLEARANCE, weekTimeLines } from '../../lib/calendar-layout'
+import { formatTimeSpan } from '../../lib/dates'
 import { useTimeFormat } from '../../hooks/useTimeFormat'
 import { usePeriodSwipe } from '../../hooks/usePeriodSwipe'
+import { useScrollToNow } from '../../hooks/useScrollToNow'
 import { PERIOD_ACTIONS } from '../../lib/calendar-swipe'
 import { resolveEventColor } from '../../lib/event-colors'
 import { isWeekend } from '../../lib/calendar-display'
@@ -85,6 +88,8 @@ interface WeekViewProps {
   dimPast?: boolean
   shadeWeekends?: boolean
   householdTimezone?: string
+  /** Counts the presses of the Today button; a new value scrolls the grid to the current hour. */
+  todayRequest?: number
 }
 
 /**
@@ -239,6 +244,7 @@ export default function WeekView({
   dimPast = false,
   shadeWeekends = false,
   householdTimezone,
+  todayRequest,
 }: WeekViewProps) {
   const forecastByDate = useMemo(() => new Map((forecast ?? []).map((f) => [f.date, f])), [forecast])
   // Measured container width, so columns stay correct inside a pane.
@@ -247,7 +253,7 @@ export default function WeekView({
   const { accent, colors } = useAppTheme()
   const timeFmt = useTimeFormat()
   // A larger text size (#255) makes the hours taller and the gutter wider, so a block still holds its lines.
-  const { box, boxScale, roomy } = useTextSize()
+  const { box, boxScale, factor, roomy } = useTextSize()
   const hourHeight = box(HOUR_HEIGHT)
   const stackDays = bp === 'compact' && boxScale > 1
   const gutterWidth = bp === 'compact' ? Math.min(box(TIME_GUTTER_WIDTH), PHONE_GUTTER_MAX) : box(TIME_GUTTER_WIDTH)
@@ -261,22 +267,10 @@ export default function WeekView({
   )
   const smallFont = calendarFontSize(9, bp)
   const labelFont = calendarFontSize(10, bp)
-  // Title plus time line needs a little more height once the time is 11pt.
-  const minHeightForTime = bp === 'compact' ? 30 : 34
-  const scrollRef = useRef<ScrollView>(null)
+  // The text size setting times iOS Dynamic Type, which the Text component follows too.
+  const textScale = factor * useWindowDimensions().fontScale
+  const scroll = useScrollToNow(hourHeight, todayRequest)
   const [currentTime, setCurrentTime] = useState(new Date())
-
-  // Auto-scroll to current hour on mount
-  useEffect(() => {
-    const now = new Date()
-    const scrollY = Math.max(0, now.getHours() * hourHeight - 100)
-    const timer = setTimeout(() => {
-      // Gone after unmount, and a test renderer's stand-in may not implement scrollTo.
-      const view = scrollRef.current
-      if (typeof view?.scrollTo === 'function') view.scrollTo({ y: scrollY, animated: false })
-    }, 100)
-    return () => clearTimeout(timer)
-  }, [hourHeight])
 
   // Update current time every minute
   useEffect(() => {
@@ -535,7 +529,10 @@ export default function WeekView({
 
       {/* Time grid */}
       <ScrollView
-        ref={scrollRef}
+        ref={scroll.scrollRef}
+        onLayout={scroll.onLayout}
+        onContentSizeChange={scroll.onContentSizeChange}
+        onScrollBeginDrag={scroll.onScrollBeginDrag}
         style={styles.scrollArea}
         contentContainerStyle={GRID_SCROLL_CONTENT}
         showsVerticalScrollIndicator={false}
@@ -647,6 +644,17 @@ export default function WeekView({
                 : continuesAfter
                 ? ', continues next day'
                 : ''
+              // A phone's columns are too narrow for a time: the block's place in the grid shows it, and VoiceOver
+              // reads it in full. Wider screens say AM or PM once and may wrap.
+              const time =
+                bp === 'compact'
+                  ? ''
+                  : end
+                  ? formatTimeSpan(timeFmt.formatTime(start), timeFmt.formatTime(end))
+                  : timeFmt.formatTime(start)
+              const timeLines = time
+                ? weekTimeLines(time, { width: colWidth - 2, height, fontSize: smallFont, scale: textScale })
+                : 0
 
               return (
                 <TouchableOpacity
@@ -672,16 +680,19 @@ export default function WeekView({
                   <Text style={[styles.eventBlockTitle, { color: onEvent }]} numberOfLines={1}>
                     {continuesBefore ? `… ${event.title}` : event.title}
                   </Text>
-                  {height > box(minHeightForTime) && (
+                  {timeLines > 0 && (
                     <Text
                       style={[
                         styles.eventBlockTime,
                         // A past event's text is already soft: any alpha would take it under 4.5:1.
                         { fontSize: smallFont, color: past ? onEvent : withAlpha(onEvent, 0.85) },
                       ]}
-                      numberOfLines={1}
+                      numberOfLines={timeLines}
+                      // The fit is estimated: a line that is a little wider than expected shrinks, not cut.
+                      adjustsFontSizeToFit
+                      minimumFontScale={0.9}
                     >
-                      {timeFmt.formatTimeRange(start, end, { separator: ' to ' })}
+                      {time}
                     </Text>
                   )}
                 </TouchableOpacity>
