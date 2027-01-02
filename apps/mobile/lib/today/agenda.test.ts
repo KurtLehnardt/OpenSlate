@@ -86,8 +86,9 @@ describe('buildAgenda', () => {
     const events = [timed('Bus', '2027-05-13T15:00'), timed('Ends before it starts', '2027-05-13T15:30', '15:00')]
     expect(read(events, '2027-05-13T15:12')).toMatchObject({ running: ['Bus'], card: 'next: Ends before it starts' })
     expect(read(events, '2027-05-13T16:00')).toMatchObject({ card: 'now: Ends before it starts', earlier: 1, changesAt: at('2027-05-13T16:30') })
-    // Late in the evening the hour runs into the next day.
-    expect(read([timed('Late', '2027-05-13T23:30')], '2027-05-14T00:10')).toMatchObject({ today: '2027-05-14', card: 'now: Late', changesAt: at('2027-05-14T00:30') })
+    // Late in the evening the hour stops at midnight: the event is on its own day only, as in the calendar.
+    expect(read([timed('Late', '2027-05-13T23:30')], '2027-05-13T23:40')).toMatchObject({ card: 'now: Late', changesAt: at('2027-05-14T00:00') })
+    expect(read([timed('Late', '2027-05-13T23:30')], '2027-05-14T00:10')).toMatchObject({ today: '2027-05-14', card: 'empty', earlier: 0 })
   })
 
   it('several that start together: the shorter first, then by title, whatever order they come in', () => {

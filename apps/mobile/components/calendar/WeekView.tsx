@@ -16,7 +16,7 @@ import { useAppTheme, readableOnLoose, withAlpha, type Palette } from '../../the
 import { useTextSize } from '../ui/Text'
 import { useBreakpoint } from '../../hooks/useBreakpoint'
 import { useLayoutWidth } from '../../hooks/useLayoutWidth'
-import { calendarFontSize, dayColumnWidth, FLOATING_BUTTON_CLEARANCE, weekTimeLines } from '../../lib/calendar-layout'
+import { calendarFontSize, dayColumnWidth, FLOATING_BUTTON_CLEARANCE, gridEnd, weekTimeLines } from '../../lib/calendar-layout'
 import { formatTimeSpan } from '../../lib/dates'
 import { useTimeFormat } from '../../hooks/useTimeFormat'
 import { usePeriodSwipe } from '../../hooks/usePeriodSwipe'
@@ -136,15 +136,6 @@ function formatWeekRange(days: Date[]): string {
   if (!first || !last) return ''
   const short = (d: Date) => `${MONTH_ABBR[d.getMonth()]} ${d.getDate()}`
   return `${short(first)} - ${short(last)}, ${last.getFullYear()}`
-}
-
-/** Resolve an event's end. Falls back to +1h, and never lets end precede start. */
-function resolveEnd(event: CalendarEvent, start: Date): Date {
-  const end = event.end_time ? new Date(event.end_time) : new Date(start.getTime() + 3600000)
-  if (Number.isNaN(end.getTime()) || end.getTime() <= start.getTime()) {
-    return new Date(start.getTime() + 3600000)
-  }
-  return end
 }
 
 /** "Wednesday, December 30", for VoiceOver. */
@@ -328,7 +319,7 @@ export default function WeekView({
           continue
         }
 
-        const end = resolveEnd(event, start)
+        const end = gridEnd(event, start)
         if (!(start < dayEnd && end > dayStart)) continue
 
         const segStart = start > dayStart ? start : dayStart
@@ -355,17 +346,19 @@ export default function WeekView({
           )
         )
 
+        const height = Math.max(((endMinutes - startMinutes) / 60) * hourHeight, minBlockHeight)
         timed[i].push({
           event,
-          top: (startMinutes / 60) * hourHeight,
-          height: Math.max(((endMinutes - startMinutes) / 60) * hourHeight, minBlockHeight),
+          // Inside the grid, also in the last minutes of the day: what sticks out of it takes no taps.
+          top: Math.min((startMinutes / 60) * hourHeight, totalHeight - height),
+          height,
           continuesBefore: start < dayStart,
           continuesAfter: end > dayEnd,
         })
       }
     }
     return { allDayByDay: allDay, timedByDay: timed }
-  }, [events, weekDays, hourHeight, minBlockHeight])
+  }, [events, weekDays, hourHeight, totalHeight, minBlockHeight])
 
   // The current time line: the household's day and minute, as the events are its wall clock.
   const currentTimeTop = (now.minute / 60) * hourHeight

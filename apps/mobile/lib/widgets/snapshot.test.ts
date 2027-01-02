@@ -199,9 +199,10 @@ describe('the states', () => {
     expect(short.states[1].from).toBe(instant('2027-05-13T16:00', NEW_YORK) / 1000)
   })
 
-  it('see an event without an end past midnight, and a next day that is a week away', () => {
+  it('see an event without an end until midnight, and a next day that is a week away', () => {
     const late = build({ now: '2027-05-13T23:00', events: [timed('Night train', '2027-05-13T23:30')] })
-    expect(read(late, stateAt(late, instant('2027-05-14T00:10', NEW_YORK)))).toMatchObject({ day: 'Friday, May 14', card: 'now: Night train' })
+    expect(read(late, stateAt(late, instant('2027-05-13T23:40', NEW_YORK)))).toMatchObject({ day: 'Thursday, May 13', card: 'now: Night train' })
+    expect(read(late, stateAt(late, instant('2027-05-14T00:10', NEW_YORK)))).toMatchObject({ day: 'Friday, May 14', card: 'empty' })
     const far = build({ events: [timed('Recital', '2027-05-20T18:00', '19:00'), timed('Too far', '2027-05-21T18:00', '19:00')] })
     expect(titles(far, far.states[0].after!.events)).toEqual(['Recital'])
   })
