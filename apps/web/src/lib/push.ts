@@ -1,5 +1,9 @@
 import webpush from 'web-push'
 import { createAdminClient } from '@/lib/supabase/admin'
+import { isPushServiceEndpoint } from '@/lib/push-endpoint'
+
+/** Socket inactivity limit for one push request. */
+const PUSH_TIMEOUT_MS = 10_000
 
 let vapidConfigured = false
 
@@ -32,15 +36,18 @@ interface PushPayload {
  * Send a push notification to a single subscription.
  * Returns { gone: true } if the push service says the endpoint no longer
  * exists (404 or 410), so the caller can delete it. Any other error is
- * rethrown and the subscription is kept.
+ * rethrown and the subscription is kept. Returns { skipped: true }, with
+ * nothing sent, for an endpoint that is not at a browser push service: it can
+ * never be delivered, so it is not an error to retry either.
  */
 export async function sendPushNotification(
   subscription: PushSubscriptionKeys,
   payload: PushPayload
-): Promise<{ gone: boolean }> {
+): Promise<{ gone: boolean; skipped?: boolean }> {
+  if (!isPushServiceEndpoint(subscription.endpoint)) return { gone: false, skipped: true }
   ensureVapidConfigured()
   try {
-    await webpush.sendNotification(subscription, JSON.stringify(payload))
+    await webpush.sendNotification(subscription, JSON.stringify(payload), { timeout: PUSH_TIMEOUT_MS })
     return { gone: false }
   } catch (err: unknown) {
     const error = err as { statusCode?: number }
@@ -106,7 +113,7 @@ export async function sendToMember(
         )
         if (result.gone) {
           expiredIds.push(sub.id)
-        } else {
+        } else if (!result.skipped) {
           delivered++
         }
       } catch {
