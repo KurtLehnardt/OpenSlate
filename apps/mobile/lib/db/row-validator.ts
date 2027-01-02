@@ -393,6 +393,8 @@ export function checkSemantics(table: string, row: BackupRow): void {
     }
   }
   if (table === 'events') {
+    // A time that names no real day and a repeat rule that cannot be used are not refused, here and for tasks: the
+    // readers cope with them (docs/specs/household-sync.md 8.6), and a refusal would cost the whole backup.
     const r = row.reminder_minutes
     if (typeof r === 'number' && (r < 0 || r > MAX_REMINDER_MINUTES)) {
       throw damaged('an event has an out-of-range reminder')

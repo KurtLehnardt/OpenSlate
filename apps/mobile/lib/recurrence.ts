@@ -102,6 +102,10 @@ function overlaps(evStart: string, evEnd: string | null, start: string, end: str
   return evStart >= start || (evEnd !== null && evEnd > start)
 }
 
+/** How long one occurrence of a series lasts: a year at most, or a wrong end would put every earlier one on every day. */
+export const occurrenceMs = (series: Pick<EventRecord, 'start_time' | 'end_time'>): number =>
+  series.end_time ? Math.min(366 * DAY_MS, Math.max(0, wallClockDiffMs(series.end_time, series.start_time))) : 0
+
 const asFloatingEvent = (e: EventRecord): Event =>
   ({ ...e, start_time: `${e.start_time}Z`, end_time: e.end_time ? `${e.end_time}Z` : null }) as unknown as Event
 
@@ -141,7 +145,7 @@ export function expandEventRows<T extends EventRecord>(rows: readonly T[], start
       continue
     }
 
-    const durationMs = row.end_time ? Math.max(0, wallClockDiffMs(row.end_time, row.start_time)) : 0
+    const durationMs = occurrenceMs(row)
     // Widen the window back by the duration so occurrences that began before
     // `start` but are still running are found; overlaps() trims the rest.
     const from = new Date(floating(start).getTime() - durationMs)
@@ -240,12 +244,13 @@ export function fastForwardSeries(rule: string, start: string, from: Date): { ru
 
 /**
  * True when `occurrenceStart` is a slot the series generates (ignoring
- * exdates and overrides).
+ * exdates and overrides). Sync asks it about times as another device sent
+ * them: one that names no real day is no slot.
  */
 export function isSeriesOccurrence(master: Pick<EventRecord, 'start_time' | 'recurrence_rule'>, occurrenceStart: string): boolean {
   if (!master.recurrence_rule) return false
-  const at = floating(occurrenceStart, 'occurrenceStart')
   try {
+    const at = floating(occurrenceStart, 'occurrenceStart')
     const ff = fastForwardSeries(master.recurrence_rule, master.start_time, at)
     return ruleDates(ff.rule, floating(ff.start), at, at, { limit: 1 }).length > 0
   } catch {
