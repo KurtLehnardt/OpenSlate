@@ -530,10 +530,10 @@ function MonthView({
 
       {/* Calendar grid */}
       <View
-        style={[styles.gridArea, !fitted && { paddingBottom: gridBottomInset }]}
+        style={[styles.gridArea, isLarge && !fitted && { paddingBottom: gridBottomInset }]}
         onLayout={onGridLayout}
       >
-      <GridScroll scroll={fitted}>
+      <GridScroll always={!isLarge} scrolls={fitted}>
       <Animated.View
         key={slide.gen}
         {...swipe.panHandlers}
@@ -714,13 +714,16 @@ function MonthView({
 /**
  * With larger text, or on a small phone, a month may be taller than the room
  * above the floating buttons (six rows with bars): it then scrolls, clear of the
- * buttons, instead of being cut. Where every week fits at its usual height the
- * grid has no ScrollView around it.
+ * buttons, instead of being cut.
+ *
+ * A phone (`always`) has the ScrollView at all times and only switches its scrolling: events that arrive can change
+ * what fits, and a wrapper that came or went then would draw the grid anew and drop a swipe under way. Wider screens
+ * have it only while they scroll.
  */
-function GridScroll({ scroll, children }: { scroll: boolean; children: React.ReactNode }) {
-  if (!scroll) return <>{children}</>
+function GridScroll({ always, scrolls, children }: { always: boolean; scrolls: boolean; children: React.ReactNode }) {
+  if (!always && !scrolls) return <>{children}</>
   return (
-    <ScrollView contentContainerStyle={GRID_SCROLL_CONTENT} alwaysBounceVertical={false}>
+    <ScrollView contentContainerStyle={GRID_SCROLL_CONTENT} scrollEnabled={scrolls} alwaysBounceVertical={false}>
       {children}
     </ScrollView>
   )
