@@ -9,6 +9,18 @@ import { seedEverything, withDeviceCalendar } from '../dataflow/fixture'
 import { renderApp, type App } from '../harness/app'
 import { SEED_HOUSEHOLD, type SeedFn } from '../harness/seed'
 
+// While `wait` is set the household is not known yet, as in the first moments of a start on a real device.
+const slow = vi.hoisted(() => ({ wait: null as Promise<void> | null }))
+vi.mock('../../lib/household/current-member', async (original) => {
+  const real = await original<typeof import('../../lib/household/current-member')>()
+  const loadHouseholdSnapshot: typeof real.loadHouseholdSnapshot = async (...args) => {
+    const snapshot = await real.loadHouseholdSnapshot(...args)
+    await slow.wait
+    return snapshot
+  }
+  return { ...real, loadHouseholdSnapshot }
+})
+
 const DAY_HEADING = /^(Sun|Mon|Tues|Wednes|Thurs|Fri|Satur)day, [A-Z][a-z]+ \d+$/
 const MONTH_HEADING = /^[A-Z][a-z]+ 20\d\d$/
 
@@ -214,6 +226,50 @@ it.each([
   expect(shown(app)).toEqual(opened('Wednesday, December 2', 'December'))
   await app.relaunch(link(value))
   expect(shown(app)).toEqual(opened('Wednesday, December 2', 'December'))
+  await app.advance(30_000)
+})
+
+/** A cold start through the link, where the calendar is drawn before the household, and with it its zone, is known. */
+async function startBeforeHousehold(app: App, value: string): Promise<string | null> {
+  let known = () => {}
+  slow.wait = new Promise((resolve) => (known = resolve))
+  try {
+    await app.relaunch(link(value))
+    return day(app)
+  } finally {
+    await act(async () => known())
+    slow.wait = null
+    await app.waitForIdle()
+  }
+}
+
+it.each([
+  // Until the household is known, today is the device's.
+  ['Asia/Tokyo', TOKYO_NOW, '2026-12-01', 'Tuesday, December 1'],
+  ['Asia/Tokyo', TOKYO_NOW, '2026-12-02', 'Wednesday, December 2'],
+  ['America/Denver', '2026-12-02T00:30:00', '2026-12-02', 'Wednesday, December 2'],
+  ['America/Denver', '2026-12-02T00:30:00', '2026-12-01', 'Tuesday, December 1'],
+  ['America/New_York', TOKYO_NOW, '2026-12-01', 'Tuesday, December 1'],
+])('a cold start, the household in %s and %s here: the link to %s opens that day', async (timezone, now, value, heading) => {
+  const app = await renderApp({ seed: household(timezone), now })
+  expect(await startBeforeHousehold(app, value)).toBe(heading)
+  expect(shown(app)).toEqual(opened(heading, 'December'))
+  await app.advance(30_000)
+  expect(day(app)).toBe(heading)
+})
+
+it.each([
+  // The household's midnight, as the device's clock has it.
+  ['Asia/Tokyo', TOKYO_NOW, '2026-12-02', '2026-12-02T10:01:00', 'Thursday, December 3'],
+  ['America/Denver', '2026-12-02T00:30:00', '2026-12-01', '2026-12-02T02:01:00', 'Wednesday, December 2'],
+  ['America/New_York', TOKYO_NOW, '2026-12-01', '2026-12-02T00:01:00', 'Wednesday, December 2'],
+  // Tomorrow, asked for while it is still tomorrow there, is today after it, and no day further.
+  ['America/Denver', '2026-12-02T00:30:00', '2026-12-02', '2026-12-02T02:01:00', 'Wednesday, December 2'],
+])('after a cold start, the household in %s and %s here: the link to %s, at the midnight there', async (timezone, now, value, midnight, heading) => {
+  const app = await renderApp({ seed: household(timezone), now })
+  await startBeforeHousehold(app, value)
+  await wake(app, midnight)
+  expect(day(app)).toBe(heading)
   await app.advance(30_000)
 })
 
