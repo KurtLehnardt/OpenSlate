@@ -60,7 +60,7 @@ public enum SpokenEvent {
       bridge.talk(command.id)
       if questions == maxQuestions, case .asks = step { break talk }
       switch step {
-      case .says(let sentence): return sentence
+      case .did(let sentence), .says(let sentence): return sentence
       case .asks(let sentence, .missing(let again)):
         let since = now()
         guard let answer = try? await person.tell(sentence) else { return noAnswer(command.id, bridge, since) }

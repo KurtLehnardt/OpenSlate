@@ -29,9 +29,10 @@ export interface QueueNative {
   claim(run: string): boolean
   /**
    * Ends a run: does with the file what `advice` says and gives `sentence` to Siri, or `lost` when there is no file to keep.
-   * With `question` the sentence is a question, and Siri sends the command again with the answer.
+   * With `question` the sentence is a question, and Siri sends the command again with the answer. `done`: the command is
+   * done, now or in an earlier run. An intent that gives back what it added needs to know that.
    */
-  finish(run: string, advice: QueueAdvice, sentence: string, lost: string, question: QueueQuestion | null): boolean
+  finish(run: string, advice: QueueAdvice, sentence: string, lost: string, question: QueueQuestion | null, done: boolean): boolean
   /** The ids of the commands to do now, in order. */
   waiting(): string[]
   /** Begins a run for one of them, or for one that a person was asked about. null: gone, not readable, or in another run. */
@@ -142,7 +143,7 @@ export function createCommandBridge({ native, db, busy, changed, isPad, eventAdd
       }
     } finally {
       try {
-        native.finish(runId, result.queue, result.outcome.sentence, SAY.failed, questionOf(result.outcome))
+        native.finish(runId, result.queue, result.outcome.sentence, SAY.failed, questionOf(result.outcome), result.outcome.kind === 'done')
         changed()
       } catch {
         // The native side is gone (a reload in development). The file stays, and the note keeps it from being applied twice.

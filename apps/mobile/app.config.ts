@@ -65,14 +65,18 @@ function householdSync(): { enabled: boolean; container?: string } {
 /**
  * The test intent of modules/openslate-commands (issue #556): only in a build made with OPENSLATE_TEST_INTENT=1, never
  * in the store build. A change needs a native rebuild.
+ *
+ * In the same way OPENSLATE_SIRI_SCHEMAS=1 adds the trial of Apple's reminders schema for Siri AI on iOS 27 (issue #565,
+ * docs/specs/smart-home.md, 5.8). Such a build needs Xcode 27.
  */
-function commands(): { testIntent: boolean } {
-  const flag = process.env.OPENSLATE_TEST_INTENT ?? ''
-  if (flag !== '' && flag !== '0' && flag !== '1') {
-    throw new Error(`OPENSLATE_TEST_INTENT must be 1 (add the test intent) or 0 (off), got "${flag}".`)
+function commands(): { testIntent: boolean; siriSchemas: boolean } {
+  const on = (name: 'OPENSLATE_TEST_INTENT' | 'OPENSLATE_SIRI_SCHEMAS', what: string): boolean => {
+    const flag = process.env[name] ?? ''
+    if (flag !== '' && flag !== '0' && flag !== '1') throw new Error(`${name} must be 1 (add ${what}) or 0 (off), got "${flag}".`)
+    if (flag === '1' && isStoreBuild(process.env)) throw new Error(`${name}=1 is for development builds, not for the store build.`)
+    return flag === '1'
   }
-  if (flag === '1' && isStoreBuild(process.env)) throw new Error('OPENSLATE_TEST_INTENT=1 is for development builds, not for the store build.')
-  return { testIntent: flag === '1' }
+  return { testIntent: on('OPENSLATE_TEST_INTENT', 'the test intent'), siriSchemas: on('OPENSLATE_SIRI_SCHEMAS', 'the trial for Siri AI') }
 }
 
 /**

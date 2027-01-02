@@ -212,6 +212,21 @@ const COMMANDS = `${TOOLS}
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { Thread.sleep(forTimeInterval: 0.4) }
     print("SAID \\(await corn.answer(on: bridge, locked: true, limit: 5, start: {}))")
 
+    // An intent that gives back what it added (ReminderSchemas.swift) hears whether it was done.
+    func end(_ limit: Double = 5, _ js: @escaping (CommandBridge.Request) -> Void) async -> SpokenCommand.Ending {
+      let owner = Owner()
+      bridge.attach(owner) { r in DispatchQueue.global().async { js(r) } }
+      let command = SpokenCommand("grocery.add", ["items": "nuts"], adds: true)
+      let end = await command.end(on: bridge, locked: true, limit: limit, start: {})
+      _ = queue.clear([command.id])
+      return end
+    }
+    check("done is done", await end { r in bridge.finish(r.id, bridge.claim(r.id) ? .delete : .keep, "Added nuts.", lost: "lost", done: true) } == .init(sentence: "Added nuts.", done: true))
+    check("refused is not done", await end { bridge.finish($0.id, .delete, "No.", lost: "lost") } == .init(sentence: "No.", done: false))
+    check("saved for later is not done", await end { bridge.finish($0.id, .keep, "saved", lost: "lost") } == .init(sentence: "saved", done: false))
+    check("a failure is not done", await end { bridge.fail($0.id, "failed") } == .init(sentence: SpokenCommand.Say.saved, done: false))
+    check("no answer in time is not done", await end(0.1) { _ in } == .init(sentence: SpokenCommand.Say.saved, done: false))
+
     // An event waits for a yes, and only one with a yes is added when the app opens.
     bridge.attach(js) { seen.add($0) }
     for values in [["text": "x"], ["text": "x", "confirmed": "y"]] {
@@ -575,7 +590,7 @@ describe.skipIf(!mac)(mac ? 'the native side, on this Mac' : 'the native side: s
   it('lets one run write, never after Swift gave up, and says what became of the command (section 4.4)', () => {
     const lines = run(COMMANDS)
     expect(failures(lines)).toEqual([])
-    expect(passed(lines)).toBe(33)
+    expect(passed(lines)).toBe(38)
     expect(after(lines, 'SAID')).toEqual([
       SAY.saved,
       "I'm not sure that worked. Please check in OpenSlate.",

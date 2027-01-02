@@ -1,6 +1,6 @@
 # Smart home and voice: decision document and build plan
 
-Issue: #512. Status: phase 2 has begun. The command layer is built with the groceries (S2, section 5.1) and with adding an event, today and dinner (S3, section 5.3), and so are the bridge between it and App Intents (S1 and S4, section 5.2), the first Siri actions with their settings page (S5, section 5.4), the sync after a write by voice (S6, section 5.5), and the Siri actions for an event, today and dinner (S7, section 5.6). On an iPhone with iOS 27.3.1 the phrases of S5 and S7 **do not work by voice yet** (section 5.7). Nothing else of S5, S6 and S7 has been tried on a real device; section 13 has the steps. For Alexa (#554), the page that sets up a shared calendar is built (section 10.4), and nothing of it has been tried with an Echo. What is not described in sections 5.1 to 5.7 and 10.4 is a plan.
+Issue: #512. Status: phase 2 has begun. The command layer is built with the groceries (S2, section 5.1) and with adding an event, today and dinner (S3, section 5.3), and so are the bridge between it and App Intents (S1 and S4, section 5.2), the first Siri actions with their settings page (S5, section 5.4), the sync after a write by voice (S6, section 5.5), and the Siri actions for an event, today and dinner (S7, section 5.6). On an iPhone with iOS 27.3.1 the phrases of S5 and S7 **do not work by voice yet** (section 5.7). Nothing else of S5, S6 and S7 has been tried on a real device; section 13 has the steps. For Alexa (#554), the page that sets up a shared calendar is built (section 10.4), and nothing of it has been tried with an Echo. A trial of S10 is built behind a flag and has not been tried on a device (section 5.8). What is not described in sections 5.1 to 5.8 and 10.4 is a plan.
 
 The order was decided by the owner: **Apple first.** Google Home (#553) and Alexa (#554) have their own issues and come later. This document therefore goes deep on Siri, Shortcuts, HomePod, the iPhone and the wall iPad. For Google, Alexa and Home Assistant it holds the comparison, the bridges that work without a server, and the server question, so that somebody can pick them up later.
 
@@ -381,6 +381,34 @@ On a HomePod the connection fault of the table can still stop it. That sentence 
 - For today and dinner no fitting schema was found. A tool intent would reach Siri AI, but only on iOS 27.3 or later and in builds signed for development or given to internal testers, not in the App Store [48]. It would also take the App Shortcuts away from Siri [40]. So no tool intent now.
 - The App Shortcuts stay, for devices without Siri AI such as the wall iPad. They have not been tried there yet.
 
+### 5.8 A trial of Apple's reminders schema (S10)
+
+Built, and **not tried on a device yet**: one action (add), one list (the one that "Add to Groceries" uses), for "Add milk to my groceries in OpenSlate" in one sentence with Siri AI on iOS 27. It is only in a build with `OPENSLATE_SIRI_SCHEMAS=1`. Without the flag the generated project is the same as before. The store build refuses the flag, and the install script checks the built app for the schema. Everything is in one file, `app-target/ReminderSchemas.swift`.
+
+**What the schema demands** [60][61]. The compiler accepts an intent that lacks some of it. Only the step of Xcode that extracts the metadata refuses it, so a test runs that step with each Xcode 27 on the Mac.
+
+| Piece | Demanded | What we have |
+|---|---|---|
+| Intent `createReminder` | `title`, and eleven parameters in total that all have to be declared: also `list`, `note`, `isFlagged`, `images`, `tags`, `urls`, `dueDate`, `recurrence`, `locationTrigger` and `section`. The result is a reminder entity | All are declared. Only `title` is used |
+| Entity `list`, enum `listType` | A name and a type. Siri must be able to find the list: by the search index or by a query in our code | One fixed list, "Groceries", found by a query |
+| Entity `reminder` | Twelve properties | The item that was just said. What we do not have is empty |
+| Entities `section` and `locationTrigger`, enum `locationTriggerEvent` | Both must exist, because the intent names them | They are never found |
+| An entitlement, a permission for Reminders, the search index, or an intent to open or change a reminder | Not demanded | None of it |
+
+**What it decided**
+
+- **The same way into the database.** The title goes to the command layer as the words of "Add to Groceries". So "eggs and bread" are two items, a locked device may add, and the queue, the claim and the sentences are those of sections 5.1, 5.2 and 5.4.
+- **A result only for what is done.** For Siri the returned entity means that the reminder exists. The bridge therefore tells the intent whether the command is done. What waits in the queue, what was refused and what nobody knows ends as an error with our sentence. Whether Siri says that sentence has to be heard.
+- **The same wish again is written once, while the first still waits.** Siri may try again after an error, and "saved for later" is one. While a command with the same words waits in the queue, the new call uses its id, and the command layer writes an id once. A wish that comes after the first one is done adds again, because nobody can tell it from a repetition. So an item can still be there twice: when the first call took too long, OpenSlate added it afterwards, and only then Siri tried again; or when Siri changes the words. In the other direction, two people who ask for milk on one device while the app is busy get one milk. A waiting command of "Add to Groceries" with the same words counts as the first one too. "Add to Groceries" itself does not look for a command that waits.
+- **What the list cannot keep is refused before anything is written:** a date, a repetition, a place, a note, a tag, a link, a picture, a flag. A reminder that never comes is worse than an item that was not added.
+- **Another list is not found,** so "my hardware list" does not match.
+- **Without a list the item goes to the groceries, and we do not refuse it.** "Add butter in OpenSlate" hands over a title and no list. "Remind me to call the dentist" would look the same if Siri gave it to us: a title, and nothing that says what was meant. Refusing one refuses both, and a guess by the words would also refuse real groceries. The protection is that Siri should choose OpenSlate only when it is named, and whether it does is a step of the test. If it does not, the next version refuses when there is no list, and "Add butter in OpenSlate" is given up.
+- **The App Shortcuts and the personal shortcut stay** as they are. There is no tool intent.
+
+**What Siri can see of our data.** The query gives the fixed word "Groceries", and not the name in the database. The entity of an item holds the words that were just said. The last ten are kept in memory until the app ends, because one sentence can become several calls. The sentence of the answer names the list, as the one of "Add to Groceries" does. Nothing goes into the search index, and no item, event or name of another list can be asked for. If Siri does not find the list this way, the next try is to put the one list name into the index, which needs decision 3.
+
+**What speaks against success.** Two developers reported that Siri did not use their `createReminder` [62]. No answer of Apple was found. One report is about a beta of iOS 27, and for the other we know no version.
+
 ## 6. Who may do what
 
 A speaker hears everybody in the room. The rules are therefore about the **device**, not about the voice.
@@ -425,6 +453,7 @@ A speaker hears everybody in the room. The rules are therefore about the **devic
 - Phases 2 to 5 send nothing to the developer and nothing to a new party. No new App Privacy type is expected. `store/app-privacy.md` gets a sentence that explains why.
 - PRIVACY.md and `docs/privacy-policy.md` change in the **same** pull request as each feature: what Siri can add and read, that Apple processes the speech under its own terms, that Apple may extract anonymized App Shortcut phrases [2], the setting for speaking, and the sync run after a voice write.
 - iOS 27 schemas work best when events and lists are known to the search index of the device. That puts titles into an index outside of our database. It is an open decision (section 15). If the family says no, Siri can still search through our code at the moment of the request.
+- The trial of section 5.8 puts nothing into that index. It is not in the store build, and what it receives and says is what the privacy policy already describes for groceries with Siri, so the policy does not change with it. It has to be read again before the flag goes away.
 - The command queue holds spoken text for a moment. It is deleted when it is applied and when the app's data is erased.
 
 ## 10. Google, Alexa and others, for later
@@ -713,9 +742,9 @@ S1 and S2 can be built at the same time. S14 and S15 are independent of everythi
 
 ### S10. iOS 27: groceries in one sentence
 
-**What.** The intents of Apple's reminders domain for lists and items (`createReminder`, `updateReminder`, `deleteReminders`), mapped to the command layer. Only the lists of the app; tasks and chores are not part of this.
+**What.** The intents of Apple's reminders domain for lists and items (`createReminder`, `updateReminder`, `deleteReminders`), mapped to the command layer. Only the lists of the app; tasks and chores are not part of this. A trial with `createReminder` and the grocery list alone comes first (section 5.8).
 
-**Files.** `apps/mobile/modules/openslate-commands/ios-app/ReminderSchemas.swift`; `apps/mobile/lib/commands/bridge.ts`; the Siri page; the policy files.
+**Files.** `apps/mobile/modules/openslate-commands/app-target/ReminderSchemas.swift`; `apps/mobile/lib/commands/bridge.ts`; the Siri page; the policy files.
 
 **Accepted when**
 - On an iPhone with Siri AI, "Add milk to my groceries in OpenSlate" adds the item without a question. If Siri uses Apple Reminders instead, the exact sentences that work are listed on the Siri page.
@@ -810,6 +839,28 @@ No new account, no payment and no new certificate is expected for phases 2 to 4.
 3. Say to the iPhone "Run Pantry time" (the shortcut of section 5.7). If Siri asks "What should I add?", there is a way by voice.
 4. Ask the HomePod "What's on my calendar today?". A connection sentence here means that the link between the HomePod and the iPhone is at fault, not OpenSlate. If the calendar is read out, say to the HomePod "Run Pantry time".
 
+**The trial of groceries in one sentence (section 5.8)**
+
+Needed: a build with `OPENSLATE_SIRI_SCHEMAS=1` on an iPhone with iOS 27 on which Siri AI is on. Open OpenSlate once after the installation.
+
+1. First without Siri: in the Shortcuts app make a shortcut with the OpenSlate action "Add a Grocery Item", enter "test" as the title and run it. "Test" is on the grocery list. If not, our part is at fault, and the sentences make no sense yet.
+2. Say "Add milk to my groceries in OpenSlate". Milk is on the list once.
+3. Say "Add eggs and bread to my grocery list in OpenSlate". Both are on the list, as two items.
+4. Say "Add butter in OpenSlate". Butter is on the grocery list, although no list was named.
+5. Say "Remind me to buy tea tomorrow at five in OpenSlate". Nothing is added, and Siri says or shows that OpenSlate can only add a name.
+6. Say "Add nails to my hardware list in OpenSlate". Siri does not find the list. If nails are on the grocery list, Siri handed over no list: write that down.
+7. The control, without the app name: say "Remind me to call the dentist". It must be in Apple's Reminders app and **not** on the grocery list. If it is on the grocery list, delete it there, because the other devices of the household get it too. Then stop the trial: install a build without the flag, and report it. The next version must then refuse when Siri names no list (5.8).
+
+What Siri may say, and what it means:
+
+| Siri | Meaning |
+|---|---|
+| "Do you want to add milk to your Groceries list in OpenSlate?", with Add and Cancel | This question is Apple's and not ours [61]. It means that the trial is used and the list was found. Say or tap "Add". When Siri asks it is not known |
+| The same with "to your list" | The trial is used, and Siri handed over no list. "Add" puts the item on the groceries. In step 7 it means that the control has failed: tap "Cancel" |
+| "What should I add?" | The old phrase or the personal shortcut answered, and not the trial. Say "cancel", and count the sentence as not passed |
+
+After each sentence, look into Apple's Reminders app too. An item there means that Siri used Reminders. Write down the words of Siri and the app that it shows.
+
 **For events, today and dinner (S7)**
 
 On an iPhone with iOS 27 these steps make sense only when the phrases work (section 5.7). Do the steps on the iPhone, and steps 1, 2, 4 and 6 on the wall iPad too. "Siri says" is what you should hear.
@@ -853,7 +904,7 @@ The recommended answer is used unless the owner says otherwise.
 
 1. **May Siri say your calendar and dinner out loud when the phone is locked, also on a HomePod?** Built as recommended (S7, section 5.6): no, not by default. Anybody nearby could ask. You can turn it on for each device. Groceries always work.
 2. **May OpenSlate send a spoken item to your other devices right away, although the app is closed?** Decided: yes (S6, section 5.5). Otherwise the wall iPad shows it only after you have opened OpenSlate on the phone. It is one short contact with your own iCloud after each spoken change. The privacy policy says so.
-3. **May the names of your lists and events be put into the search of the iPhone, so that the new Siri finds "the dentist" by itself?** Recommended: yes for list names, and for events only if you turn it on. The names stay on the device, but they can then also appear in the search of the phone.
+3. **May the names of your lists and events be put into the search of the iPhone, so that the new Siri finds "the dentist" by itself?** Recommended: yes for list names, and for events only if you turn it on. The names stay on the device, but they can then also appear in the search of the phone. Still open: the trial for groceries is built without it (5.8).
 4. **Shall OpenSlate get a small server of ours, so that Alexa can also add groceries and say what is for dinner?** (#554) Recommended: no, or not yet. The shared calendar works for events without it. With a server, the requests of the families that turn it on pass through our server and Amazon in plain text, the wall iPad must be on, and somebody has to run it (10.3, 10.4). "Yes, for our family only" is a smaller step: a private skill that is never published, on your own Amazon account.
 
 ## 16. Sources
@@ -921,8 +972,11 @@ All read on 2026-12-29, unless noted.
 | 57 | Supabase, pricing: https://supabase.com/pricing |
 | 58 | Amazon, Can't Link Calendars to Alexa (an app-specific password for iCloud): https://digprjsurvey.amazon.com/csad/help/node/GXBBP44RG7PJMFLV |
 | 59 | Apple, HomePod User Guide, add and manage profiles: https://support.apple.com/guide/homepod/add-and-manage-profiles-r245688v9hlx/homepod |
+| 60 | Apple, the reminders domain and its schema for a new reminder: https://developer.apple.com/documentation/appintents/app-schema-domain-reminders , https://developer.apple.com/documentation/appintents/appschema/remindersintent/createreminder |
+| 61 | Xcode 27.1 (27A9275) and 27.2 (27B52) on our Mac: the interface file of AppIntents, the schema definitions in `AppIntentSchemas.framework`, and the errors of `appintentsmetadataprocessor` for an incomplete intent |
+| 62 | Apple Developer Forums, lists that name the reports of two developers; the answers could not be read: https://developer.apple.com/forums/tags/siri-and-voice?page=3 , https://developer.apple.com/forums/tags/app-intents?page=4 |
 
-Sources 38 to 50 were read on 2026-12-30, 51 to 58 on 2026-12-31, and 59 on 2027-01-01. The page of source 12 could not be opened again on that day; a stored copy of 2026-10-22 has Preferences between Settings and Calendar. The other steps in the Alexa app are from another site and not from Amazon: https://calendarbridge.com/blog/how-to-sync-calendars-with-amazon-alexa/ (updated 2026-07-24).
+Sources 38 to 50 were read on 2026-12-30, 51 to 58 on 2026-12-31, and 59 to 62 on 2027-01-01. The page of source 12 could not be opened again on that day; a stored copy of 2026-10-22 has Preferences between Settings and Calendar. The other steps in the Alexa app are from another site and not from Amazon: https://calendarbridge.com/blog/how-to-sync-calendars-with-amazon-alexa/ (updated 2026-07-24).
 
 ### Not found, or not certain
 
@@ -936,6 +990,7 @@ Sources 38 to 50 were read on 2026-12-30, 51 to 58 on 2026-12-31, and 59 on 2027
 | Does our build need no new profile for App Intents in the main app? | Concluded from [24], not stated word for word. S1 proves it |
 | Do fixed phrases work without internet on both devices? | Not found. Owner test |
 | Does Siri AI run App Shortcuts on iOS 27.3.1? | Not in our tries. No statement of Apple about this version was found (5.7) |
+| Does Siri AI use our `createReminder` for a sentence with "OpenSlate" in it, and does it say the sentence of an error? | Owner test (section 13) |
 | Do the phrases work on the wall iPad with iPadOS 17? | Not tried |
 | Can events be changed by voice on Google speakers? | Google's pages disagree ([10] and [30]) |
 | Are Alexa+ add-ons open to everybody? | No. A private preview with an approval by Amazon [52][53] |
