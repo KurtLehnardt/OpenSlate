@@ -18,13 +18,13 @@ final class SharedItems: @unchecked Sendable {
   static let version = 1
   /// Of item.json, in bytes. The longest text (ShareInput.maxText) fits with its escapes.
   static let maxContent = 1024 * 1024
-  /// Of one file, in bytes. Pictures are far smaller after they were reduced.
+  /// Of one file, in bytes. That is the largest PDF. Pictures are far smaller after they were reduced.
   static let maxFile = 20 * 1024 * 1024
   static let maxWaiting = 20
   /// In milliseconds: seven days. Also for a time that lies ahead, after the clock was set back.
   static let maxAge = 7 * 24 * 60 * 60 * 1000
   /// The kinds of files, and the endings they have in the folder (FILE_ENDINGS in ../index.ts).
-  static let endings = ["image/jpeg": "jpg"]
+  static let endings = ["image/jpeg": "jpg", "application/pdf": "pdf", "text/calendar": "ics"]
   /// In the app's caches: what a screen has taken over. Only the app that took it uses it.
   static let taken = "shared-items"
   /// In the app's own storage and empty, or with one byte: there may be items, or they still have to be erased.
@@ -32,7 +32,8 @@ final class SharedItems: @unchecked Sendable {
 
   enum Part {
     case link(String)
-    case text(String)
+    /// `fromFile`: it was the content of a text file, and not words that somebody marked.
+    case text(String, fromFile: Bool = false)
     /// The file is in the draft already, at `place(in:part:type:)`.
     case file(type: String)
   }
@@ -149,12 +150,19 @@ final class SharedItems: @unchecked Sendable {
     endings[type].map { draft.appendingPathComponent("\(part + 1).\($0)") }
   }
 
+  /// Copies a file into a draft without reading it into memory. A copy can bring the protection of the original along, so
+  /// it gets that of the folder.
+  static func copy(_ file: URL, to place: URL) throws {
+    try FileManager.default.copyItem(at: file, to: place)
+    try FileManager.default.setAttributes(locked, ofItemAtPath: place.path)
+  }
+
   /// Now the app sees it, whole.
   func finish(_ draft: URL, _ parts: [Part]) throws {
     let list = parts.map { part -> [String: String] in
       switch part {
       case .link(let url): return ["kind": "link", "url": url]
-      case .text(let text): return ["kind": "text", "text": text]
+      case .text(let text, let fromFile): return fromFile ? ["kind": "text", "text": text, "from": "file"] : ["kind": "text", "text": text]
       case .file(let type): return ["kind": "file", "type": type]
       }
     }

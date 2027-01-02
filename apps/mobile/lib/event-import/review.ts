@@ -3,7 +3,7 @@
  * ticked, which are already on the calendar. Pure; the screen holds the array
  * and calls these to make the next one.
  */
-import { shiftWallClock } from '../recurrence'
+import { shiftWallClock, wallClockDiffMs } from '../recurrence'
 import { addDays } from './dates'
 import type { ImportCandidate } from './types'
 
@@ -20,7 +20,16 @@ export interface ReviewValues {
   memberIds?: string[] | null
   color_override?: string | null
   recurrence_rule?: string | null
+  /** Starts that a repeating event leaves out, from a calendar file. The event form does not know them. */
+  exdates?: string[]
   reminder_minutes?: number | null
+}
+
+/** The days that a repeating event leaves out, after the event form saved it: they move with its start. */
+export function keptExdates(before: ReviewValues, after: ReviewValues): string[] | undefined {
+  if (!before.exdates?.length || !after.recurrence_rule) return undefined
+  const moved = wallClockDiffMs(after.start_time, before.start_time)
+  return before.exdates.map((start) => shiftWallClock(start, moved))
 }
 
 export interface ReviewItem {

@@ -3,11 +3,12 @@ import { AppState } from 'react-native'
 import { useNavigationContainerRef, useRouter } from 'expo-router'
 import { SharedItemsNotice } from '../components/share/SharedItemsNotice'
 import { currentBackupJob } from '../lib/backup/busy'
+import { deviceToday } from '../lib/event-import/review'
 import { isImportLockHeld } from '../lib/photo-import-lock'
 import { presentation } from '../lib/screensaver/presented'
 import { sleepControl } from '../lib/screensaver/sleep-control'
 import { countSharedItems, nextSharedItem, sharedItems } from '../lib/share/inbox'
-import { SHARED_SCREENS } from '../lib/share/item'
+import { sharedScreen } from '../lib/share/item'
 import { sharedPlace, type SharedPlace } from '../lib/share/places'
 import { startSharedItems, type SharedItemLoop } from '../lib/share/triggers'
 import { openScreens, type NavState } from '../lib/shell/return-home'
@@ -53,7 +54,7 @@ export function useSharedItems(ready: boolean): ReactNode {
       present: (open) => presentation.requestPresent(open),
       show: ({ id, content }) => {
         linkArrived()
-        const screen = { pathname: SHARED_SCREENS[content.kind], params: { shared: id } } as never
+        const screen = { pathname: sharedScreen(content, deviceToday()), params: { shared: id } } as never
         if (place().replace) router.replace(screen)
         else router.push(screen)
       },

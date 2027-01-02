@@ -1,12 +1,47 @@
 import { describe, expect, it } from 'vitest'
 import { MAX_SPLIT_CHARS } from '@skylite/shared'
-import { parseSharedItem } from './item'
+import { parseSharedItem, sharedScreen } from './item'
 
 const item = (...parts: unknown[]) => parseSharedItem(JSON.stringify({ version: 1, parts }))
 const link = (url: unknown) => ({ kind: 'link', url })
 const text = (value: unknown) => ({ kind: 'text', text: value })
 const picture = { kind: 'file', type: 'image/jpeg' }
+const pdf = { kind: 'file', type: 'application/pdf' }
+const calendar = { kind: 'file', type: 'text/calendar' }
 const PAGE = 'https://www.example.com/soup?a=1#top'
+
+describe('the screen of a shared item', () => {
+  const screen = (...parts: unknown[]) => sharedScreen(item(...parts)!, '2026-12-01')
+
+  it('follows from its kind', () => {
+    expect([screen(link(PAGE)), screen(picture), screen(pdf), screen(calendar), screen(text('BEGIN:VCALENDAR'))]).toEqual([
+      '/recipe/import-link',
+      '/recipe/import-photo',
+      '/event/import',
+      '/event/import',
+      '/event/import',
+    ])
+    expect(screen({ ...text('2 cups flour\n1 cup milk'), from: 'file' })).toBe('/event/import')
+  })
+
+  it.each([
+    ['a recipe', 'Soup\nIngredients\n1 onion'],
+    ['amounts without a heading', 'Toast\n2 slices bread\n1 clove garlic'],
+    ['amounts with fractions', 'Pancakes for Dec 12\n1 1/2 cups flour\n½ tsp salt'],
+    ['a recipe with the day it was printed', 'Soup\nPosted Dec 12, 2026 at 5 PM\nIngredients: 1 onion, 2 carrots'],
+    ['nothing that anybody can tell', '***'],
+    ['words without a date', 'Call the plumber\nBuy milk'],
+  ])('of a text with %s is the recipe import', (_, value) => {
+    expect(screen(text(value))).toBe('/recipe/import')
+  })
+
+  it.each([
+    ['a line of a schedule', 'Dec 12 Winter concert 6 PM'],
+    ['a mail', 'Dear families,\n\nDecember 18\nClass party 2:00 PM - 3:00 PM\n\nThank you'],
+  ])('of a text with %s is the event import', (_, value) => {
+    expect(screen(text(value))).toBe('/event/import')
+  })
+})
 
 describe('a shared item', () => {
   it('is a link, a text or pictures', () => {
@@ -70,9 +105,21 @@ describe('a shared item', () => {
   })
 
   it('passes over parts that only a later version knows, and keeps the places of the others', () => {
-    expect(item({ kind: 'file', type: 'application/pdf' }, picture)).toEqual({ kind: 'pictures', files: ['2.jpg'] })
+    expect(item({ kind: 'file', type: 'video/mp4' }, picture)).toEqual({ kind: 'pictures', files: ['2.jpg'] })
     expect(item({ kind: 'file', type: 'toString' }, { kind: 'mail' }, null, 7, text('Soup'))).toEqual({ kind: 'text', text: 'Soup' })
-    expect(item({ kind: 'file', type: 'application/pdf' })).toBeNull()
+    expect(item({ kind: 'file', type: 'video/mp4' })).toBeNull()
+  })
+
+  it('is a PDF, with a text beside it, or a calendar file', () => {
+    expect(item(pdf)).toEqual({ kind: 'pdf', file: '1.pdf', text: null })
+    expect(item(pdf, text('Hello\nthe plan'))).toEqual({ kind: 'pdf', file: '1.pdf', text: 'Hello\nthe plan' })
+    expect(item(calendar)).toEqual({ kind: 'calendar', file: '1.ics' })
+    expect(item(text('\uFEFFBEGIN:VCALENDAR\r\nEND:VCALENDAR'))).toMatchObject({ kind: 'calendar', text: expect.stringContaining('BEGIN:VCALENDAR') })
+  })
+
+  it('knows a text that came from a file', () => {
+    expect(item({ ...text('Soup'), from: 'file' })).toEqual({ kind: 'text', text: 'Soup', file: true })
+    expect(item({ ...text('Soup'), from: 'elsewhere' })).toEqual({ kind: 'text', text: 'Soup' })
   })
 
   it('refuses more pictures than one recipe can have', () => {

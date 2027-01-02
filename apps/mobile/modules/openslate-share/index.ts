@@ -22,7 +22,7 @@ export interface SharedItemsModule {
 /** The number that the extension writes (SharedItems.version). */
 export const SHARED_VERSION = 1
 /** The kinds of files that the app knows, and their endings in the folder of an item (SharedItems.endings). */
-export const FILE_ENDINGS: Readonly<Record<string, string>> = { 'image/jpeg': 'jpg' }
+export const FILE_ENDINGS: Readonly<Record<string, string>> = { 'image/jpeg': 'jpg', 'application/pdf': 'pdf', 'text/calendar': 'ics' }
 
 /** The native module, or null when this build does not contain it (Expo Go, Android, web, tests). */
 export function sharedItemsModule(): SharedItemsModule | null {

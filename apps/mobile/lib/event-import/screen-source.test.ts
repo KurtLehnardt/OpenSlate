@@ -67,7 +67,12 @@ describe('import events screen (static guards)', () => {
     expect(screen).toMatch(/\{provider\.photo \? \(/)
     expect(screen).toMatch(/\{provider\.text \? \(/)
     // The picker's copy of the photo is deleted on every way out.
-    expect(screen).toMatch(/return await sendPhoto\(picked\.photo, signal\)\s*\} finally \{\s*discardPagePhotos\(\[picked\.photo\]\)/)
+    expect(screen).toMatch(/return await sendPhoto\(picked\.photo, signal\)\s*\} finally \{\s*if \(own\) discardPagePhotos\(\[picked\.photo\]\)/)
+    expect(screen).toContain("const own = typeof source === 'string'")
+    // Shared pictures are deleted when the screen closes, in the background, and when there is no service.
+    expect(screen).toMatch(/service\.current\?\.abort\(\)\s*pages\.close\(\)/)
+    expect(screen).toMatch(/if \(next !== 'background'\) return\s*pages\.discardRead\(\)/)
+    expect(screen).toContain('if (noPhotoService) pages.discardRead()')
   })
 
   it('waits for the Settings reminder before Add, and re-reads the days after a date edit', () => {
@@ -83,7 +88,8 @@ describe('import events screen (static guards)', () => {
 
   it('shows the PDF page-limit note on the review screen too', () => {
     expect(screen).toMatch(/setSourceNote\(r\.note\)/)
-    expect(screen).toMatch(/setNotes\(sourceNote \? \[\.\.\.parsed\.notes, sourceNote\] : parsed\.notes\)/)
+    expect(screen).toContain('const findEvents = () => find(text, sourceNote)')
+    expect(screen).toMatch(/setNotes\(pageNote \? \[\.\.\.parsed\.notes, pageNote\] : parsed\.notes\)/)
   })
 
   it('gives every row today, so a day outside the next 12 months shows its year', () => {

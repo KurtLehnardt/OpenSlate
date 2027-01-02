@@ -8,8 +8,9 @@ import * as DocumentPicker from 'expo-document-picker'
 import { File } from 'expo-file-system'
 import { deleteFileQuietly } from '../../lib/backup/cache-files'
 import {
-  MAX_PDF_PAGES, PDF_UNAVAILABLE_MESSAGE, checkPdfFile, pdfErrorMessage, pdfPagesToText,
+  MAX_PDF_PAGES, PDF_UNAVAILABLE_MESSAGE, checkPdfFile, pdfErrorMessage, pdfPagesToText, type PickedPdfInfo,
 } from '../../lib/event-import/pdf'
+import { FEED_MAX_BYTES } from '../../lib/external-calendar/ics/fetch-feed'
 import type { PhotoSource } from '../../lib/recipe-import/photo-flow'
 import { getTextRecognition } from '../../modules/openslate-text-recognition'
 import type { PickedPicture } from '../../lib/media-limits'
@@ -63,13 +64,11 @@ export function pdfReadingAvailable(): boolean {
   return typeof getTextRecognition()?.extractPdfTextAsync === 'function'
 }
 
+const PDF_UNAVAILABLE = { kind: 'unavailable', message: PDF_UNAVAILABLE_MESSAGE } as const
+
 /** Picks a PDF, reads its text layer on the device, and deletes the cache copy. */
 export async function pickPdfText(): Promise<PickedText> {
-  const native = getTextRecognition()
-  if (!native || typeof native.extractPdfTextAsync !== 'function') {
-    return { kind: 'unavailable', message: PDF_UNAVAILABLE_MESSAGE }
-  }
-  let uri: string | null = null
+  if (!pdfReadingAvailable()) return PDF_UNAVAILABLE
   try {
     const picked = await DocumentPicker.getDocumentAsync({
       type: 'application/pdf',
@@ -77,18 +76,27 @@ export async function pickPdfText(): Promise<PickedText> {
       multiple: false,
     })
     const asset = picked.canceled ? null : picked.assets?.[0]
-    if (!asset) return { kind: 'cancelled' }
-    uri = asset.uri
+    return asset ? await readPdfText(asset) : { kind: 'cancelled' }
+  } catch (err) {
+    return { kind: 'error', message: pdfErrorMessage(err) }
+  }
+}
+
+/** Reads the text layer of a PDF on the device, and deletes the file: a copy of the picker, or what was shared. */
+export async function readPdfText({ uri, ...facts }: PickedPdfInfo & { uri: string }): Promise<PickedText> {
+  try {
+    const native = getTextRecognition()
+    if (typeof native?.extractPdfTextAsync !== 'function') return PDF_UNAVAILABLE
     // Some pickers report no size; the cached copy knows it, so a huge file is still refused.
-    let size = asset.size
+    let size = facts.size
     if (typeof size !== 'number') {
       try {
-        size = new File(asset.uri).size
+        size = new File(uri).size
       } catch {
         size = undefined
       }
     }
-    const check = checkPdfFile({ name: asset.name, mimeType: asset.mimeType, size })
+    const check = checkPdfFile({ ...facts, size })
     if (!check.ok) return { kind: 'error', message: check.message }
     const read = await native.extractPdfTextAsync(uri, MAX_PDF_PAGES)
     const text = pdfPagesToText({
@@ -99,6 +107,18 @@ export async function pickPdfText(): Promise<PickedText> {
   } catch (err) {
     return { kind: 'error', message: pdfErrorMessage(err) }
   } finally {
-    if (uri) deleteFileQuietly(uri)
+    deleteFileQuietly(uri)
+  }
+}
+
+/** The text of a shared calendar file, or null when it is too large or is no text. Deletes the file. */
+export async function readCalendarText(uri: string): Promise<string | null> {
+  try {
+    const file = new File(uri)
+    return file.size > FEED_MAX_BYTES ? null : await file.text()
+  } catch {
+    return null
+  } finally {
+    deleteFileQuietly(uri)
   }
 }

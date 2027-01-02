@@ -226,6 +226,24 @@ function limitSteps(rule: RRule, outOfTime: () => boolean): void {
   })
 }
 
+/**
+ * Whether lib/recurrence.ts, which has no limit of its own, can expand a rule from a file for the window [from, to) without
+ * running away: a rule without any day is otherwise looked through to the year 9999. The times are wall clocks.
+ */
+export function canExpandRule(rule: string, start: string, from: string, to: string, outOfTime: () => boolean): boolean {
+  try {
+    const ff = fastForwardSeries(rule, start, new Date(`${from}Z`))
+    const options = RRule.fromString(ff.rule).origOptions
+    assertWorkableRule(options)
+    const series = new RRule({ ...options, dtstart: new Date(`${ff.start}Z`) }, true)
+    limitSteps(series, outOfTime)
+    series.between(new Date(`${from}Z`), new Date(`${to}Z`), true, (_d, i) => i < MAX_OCCURRENCES_PER_SERIES)
+    return true
+  } catch {
+    return false
+  }
+}
+
 const hasBy = (r: RuleOptions) =>
   [r.bymonth, r.bymonthday, r.byyearday, r.byweekno, r.byweekday, r.bysetpos, r.byhour, r.byminute, r.bysecond, r.byeaster, r.bynmonthday, r.bynweekday].some(
     (v) => v !== null && v !== undefined && !(Array.isArray(v) && v.length === 0)

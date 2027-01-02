@@ -4,6 +4,7 @@ import { Text, TextInput } from '../ui/Text'
 import { Ionicons } from '@expo/vector-icons'
 import { MIN_TAP_TARGET, spacing, useAppTheme, type Palette } from '../../theme'
 import { useTimeFormat } from '../../hooks/useTimeFormat'
+import { describeRule } from '../../lib/event-repeat'
 import { dayLabel, hasTitle, whenParts, type ReviewItem } from '../../lib/event-import/review'
 
 interface Props {
@@ -29,7 +30,9 @@ function ReviewRowImpl({ item, today, onToggle, onTitle, onEdit }: Props) {
       ? `${formatHHmm(when.start ?? '')} to ${formatHHmm(when.end)}`
       : formatHHmm(when.start ?? '')
   const where = item.values.location ? `, ${item.values.location}` : ''
-  const summary = `${day}, ${time}${where}`
+  const { recurrence_rule: rule, exdates = [] } = item.values
+  const without = exdates.length > 0 ? `, without ${exdates.length} ${exdates.length === 1 ? 'day' : 'days'}` : ''
+  const summary = `${day}, ${time}${where}${rule ? `. ${describeRule(rule)}${without}` : ''}`
   const titled = hasTitle(item.values)
   const label = `${item.values.title || 'Untitled event'}, ${summary}${item.duplicate ? ', already on your calendar' : ''}`
 

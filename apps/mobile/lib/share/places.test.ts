@@ -63,11 +63,11 @@ describe('over which screens a shared item opens', () => {
   })
 
   it('takes the place of an import screen that only shows what was shared, and of nothing else', () => {
-    for (const screen of ['recipe/import', 'recipe/import-link', 'recipe/import-photo']) {
+    for (const screen of ['recipe/import', 'recipe/import-link', 'recipe/import-photo', 'event/import']) {
       expect(sharedPlace([HOME, screen], true, false)).toEqual({ may: 'open', replace: true })
       expect(sharedPlace([HOME, screen], false, false)).toEqual({ may: 'ask', replace: false })
       expect(sharedPlace([HOME, 'pantry/index', screen], true, false)).toEqual({ may: 'ask', replace: true })
-      expect(sharedPlace([HOME, screen, 'event/import'], true, false)).toEqual({ may: 'ask', replace: false })
+      expect(sharedPlace([HOME, screen, 'recipe/new'], true, false)).toEqual({ may: 'ask', replace: false })
       expect(sharedPlace([HOME, 'settings/data', screen], true, false).may).toBe('wait')
     }
     expect(sharedPlace([HOME], true, false)).toEqual({ may: 'open', replace: false })

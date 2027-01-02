@@ -141,7 +141,7 @@ OPENSLATE_WIDGETS=1 TEAM_ID=ABCDE12345 ./scripts/ios-device-install.sh
 
 ### Share to OpenSlate (experimental, off)
 
-A build made with `OPENSLATE_SHARE=1` is in the share sheet of iOS ([`docs/specs/share-extension.md`](docs/specs/share-extension.md)). Share a recipe link, a text or up to 6 pictures from another app, then open OpenSlate: the recipe import opens with them. iOS does not let a share sheet open the app by itself. A pin from Pinterest opens the import with the advice to share the page of the recipe instead, because OpenSlate never asks Pinterest. The flag works with and without `OPENSLATE_WIDGETS=1`.
+A build made with `OPENSLATE_SHARE=1` is in the share sheet of iOS ([`docs/specs/share-extension.md`](docs/specs/share-extension.md)). Share a recipe link, a text, up to 6 pictures, a PDF or a calendar file from another app, then open OpenSlate: the import of a recipe or of events opens with them, and a switch at the top takes a text or a picture to the other one. Mail offers this for an attachment and for selected text, not for a whole email. iOS does not let a share sheet open the app by itself. A pin from Pinterest opens the import with the advice to share the page of the recipe instead, because OpenSlate never asks Pinterest. The flag works with and without `OPENSLATE_WIDGETS=1`.
 
 ```bash
 OPENSLATE_SHARE=1 TEAM_ID=ABCDE12345 ./scripts/ios-device-install.sh

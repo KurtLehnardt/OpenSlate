@@ -12,7 +12,7 @@
  * BYMONTHDAY, ordinal weekdays, ...) comes back as 'other' and the form keeps
  * the stored string untouched instead of rewriting it.
  */
-import { buildRRule } from '@skylite/shared'
+import { buildRRule, describeRecurrence } from '@skylite/shared'
 
 export type RepeatFreq = 'DAILY' | 'WEEKLY' | 'MONTHLY' | 'YEARLY'
 
@@ -207,6 +207,15 @@ export function describeCustomRepeat(custom: CustomRepeat): string {
     text += `, until ${formatRepeatDate(custom.end.date)}`
   }
   return text
+}
+
+/** "Every week on Tue", for any stored rule. */
+export function describeRule(rule: string): string {
+  const parsed = parseRepeat(rule)
+  if (parsed.kind === 'preset') return describeCustomRepeat({ ...DEFAULT_CUSTOM_REPEAT, freq: parsed.freq })
+  if (parsed.kind === 'custom') return describeCustomRepeat(parsed.custom)
+  const text = describeRecurrence(rule)
+  return text.charAt(0).toUpperCase() + text.slice(1)
 }
 
 /**

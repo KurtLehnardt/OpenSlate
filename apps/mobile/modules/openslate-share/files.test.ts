@@ -80,6 +80,9 @@ describe('openslate-share native files', () => {
     expect(number('target/ShareInput.swift', 'maxPictures')).toBe(MAX_PHOTO_PAGES)
     expect(number('target/ShareInput.swift', 'maxLink')).toBe(number('../../lib/recipe-import/url-policy.ts', 'MAX_URL_CHARS'))
     expect(number('target/ShareInput.swift', 'maxText')).toBe(number('../../../../packages/shared/src/recipe-import/split.ts', 'MAX_SPLIT_CHARS'))
+    expect(number('target/ShareInput.swift', 'maxPdf')).toBe(number('../../lib/event-import/pdf.ts', 'MAX_PDF_BYTES'))
+    expect(number('target/ShareInput.swift', 'maxPdf')).toBeLessThanOrEqual(number('ios/SharedItems.swift', 'maxFile'))
+    expect(number('target/ShareInput.swift', 'maxCalendar')).toBe(number('../../lib/external-calendar/ics/fetch-feed.ts', 'FEED_MAX_BYTES'))
     expect(number('target/SharedPicture.swift', 'longestSide')).toBe(number('../../lib/recipe-import/photo-flow.ts', 'OCR_MAX_DIMENSION'))
   })
 
@@ -87,6 +90,7 @@ describe('openslate-share native files', () => {
     const items = read('ios/SharedItems.swift')
     expect(items).toContain('options: [.atomic, .completeFileProtection]')
     expect(items.match(/attributes: Self\.locked\)/g)).toHaveLength(2)
+    expect(items).toContain('setAttributes(locked, ofItemAtPath: place.path)')
     expect(items).toMatch(/#if os\(iOS\)\s+private static let locked: \[FileAttributeKey: Any\] = \[\.protectionKey: FileProtectionType\.complete\]/)
     expect(items).toContain('try Self.keepOutOfBackups(root)')
     expect(items).toContain('try files.moveItem(at: draft, to:')

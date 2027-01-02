@@ -10,13 +10,18 @@ import { useSharedItem } from '../../hooks/useSharedItem'
 import { clearPendingDraft, hasPendingDraft, setPendingDraft } from '../../lib/recipe-import/draft'
 import { receiveText } from '../../lib/recipe-import/batch'
 import { addressInText } from '../../lib/share/item'
+import { moveContent } from '../../lib/share/move'
 import { PinterestGuidance } from '../../components/recipes/PinterestGuidance'
+import { ImportSwitch } from '../../components/share/ImportSwitch'
+
+const KINDS = ['text'] as const
 
 /**
  * Paste text import. The paste itself uses the system menu (touch and hold in
  * the editor that the box opens, then Paste): no clipboard module is installed.
  * Continue parses the text and opens the recipe form filled in; nothing is
- * saved here. Text that was shared from another app goes on by itself.
+ * saved here. Text that was shared from another app goes on by itself, and can
+ * go to the event import instead.
  */
 export default function ImportPasteScreen() {
   const { host } = useLocalSearchParams<{ host?: string }>()
@@ -54,19 +59,21 @@ export default function ImportPasteScreen() {
     continued.current = true
     // The parser takes the address of a page for noise. In what was shared it says where the recipe is from.
     const source = shared ? addressInText(text) : null
-    setPendingDraft(source === null ? draft : { ...draft, sourceUrl: source })
+    setPendingDraft({ ...draft, ...(source === null ? {} : { sourceUrl: source }), ...(shared ? { sharedText: text } : {}) })
     // From the form, the form is open underneath and takes the draft at once.
     // If nobody took it (this screen was opened by a link), open the review.
     if (host === 'form' && !hasPendingDraft()) router.back()
     else router.replace('/recipe/new?import=1')
   }
 
-  const shared = useSharedItem('text', {
+  const shared = useSharedItem(KINDS, {
     arrived: ({ text: given }) => setText(given),
     settled: handleContinue,
     unchanged: ({ text: given }) => text === given,
     running: () => false,
   })
+
+  const toEvents = () => router.replace({ pathname: '/event/import', params: { shared: moveContent({ text, pages: [], applied: null }) } })
 
   return (
     <View style={styles.container}>
@@ -92,6 +99,7 @@ export default function ImportPasteScreen() {
         keyboardShouldPersistTaps="handled"
         automaticallyAdjustKeyboardInsets
       >
+        {shared ? <ImportSwitch side="recipe" disabled={false} onSwitch={toEvents} /> : null}
         <Text style={styles.help}>
           Tap the box, then touch and hold and choose Paste. You can edit everything on the next screen before saving.
         </Text>
