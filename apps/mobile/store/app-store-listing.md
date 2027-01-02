@@ -23,7 +23,7 @@ file.
 | App Name | 2–30 chars | **26** | `OpenSlate: Family Calendar` |
 | Subtitle | 30 chars | **26** | `Chores, lists & meal plans` |
 | Promotional Text | 170 chars | **168** | see below |
-| Description | 4,000 chars | **3,676** | see below |
+| Description | 4,000 chars | **3,857** | see below |
 | Keywords | 100 **bytes** | **97** | see below |
 | What's New | 4,000 chars | **154** | not shown for 1.0; copy for 1.0.1 below |
 | Copyright | — | — | `2026 OpenSlate` — replace with the legal entity name once one exists |
@@ -56,13 +56,13 @@ OpenSlate keeps a household on the same page.
 A family calendar you can read at a glance, chores that are actually worth something, shopping lists, and a meal plan for the week ahead. No OpenSlate account to create.
 
 A FAMILY CALENDAR
-See the month, the week, the day or a running schedule. Add an event in a few taps, give it to a family member, and it shows in their colour. Tap a name to see one person's week.
+See the month, the week, the day or a running schedule. Add an event in a few taps, give it to a family member, and it shows in their colour. Tap a name to see one person's week. Count down the days to a birthday or a trip.
 
 YOUR OTHER CALENDARS
 Turn on the iCloud, Google, Outlook or Exchange calendars already set up on your device, and add or change their events from OpenSlate. Calendar data is read and written on this device only, and you choose which calendars OpenSlate can see. Paste a school or team calendar link and its events appear next to yours. Got a school letter instead? Import its dates from a photo or a PDF, and check each one before it is added.
 
 CHORES THAT EARN STARS
-Decide what each job is worth, and assign it, or leave it open to whoever gets there first. Routines keep morning, afternoon and evening in order. Every completion is kept, so you can see who did what.
+Decide what each job is worth, and assign it, or leave it open to whoever gets there first. Routines keep morning, afternoon and evening in order. Every completion is kept, so you can see who did what. A wall display shows each person's chores side by side.
 
 REWARDS WORTH SAVING FOR
 Give each reward a star price: screen time, a trip to the pool, picking Friday's dinner. Kids ask for a reward when they have saved enough. A grown-up approves it.
@@ -71,7 +71,7 @@ LISTS FOR EVERYTHING
 Groceries, packing, the hardware store. Tick items off as you go.
 
 THE WEEK'S MEALS
-Let Plan my week suggest meals from your own recipes, swap what you don't like, and add the ingredients to a shopping list. Start with the starter recipes, or add yours by typing, pasting, from a web page or from a photo of a recipe card. "What can I make?" finds recipes for what you have in the kitchen: pick it, type it or say it. Speech is turned into text on your device, and the sound is never stored or sent.
+Let Plan my week suggest meals from your own recipes, swap what you don't like, and add the ingredients to a shopping list. Start with the starter recipes, or add yours by typing, pasting, from a web page or from a photo of a recipe card. Keep a pantry, and each recipe shows what you already have and what is missing. "What can I make?" finds recipes for what you have in the kitchen: pick it, type it or say it. Speech is turned into text on your device, and the sound is never stored or sent.
 
 SHARE THE HOUSEHOLD (OPTIONAL)
 Turn on Household sharing to keep your iPhone and iPad in step through your own iCloud, and invite the other parent to the same household. Only the people you invite can open it. OpenSlate cannot see it. Needs iCloud on each device; changes travel while the app is open, and right after you add something with Siri.

@@ -147,8 +147,10 @@ screenshot for iPad 13-inch display."*
 A development build has a button on the first setup screen, **Create the demo
 household (development builds)**. It fills an empty device with an invented family of
 four: a full week of events, chores with two weeks of history, stars and rewards,
-lists, a meal plan made from the starter recipes, and a pantry. The days are counted
-from today, so the pictures always show a full week. The code is in `lib/demo/`.
+lists, a meal plan of starter recipes and short dish names, and a pantry. Events and meals
+are counted from the week of today, so the week shown is full on any weekday. The titles
+are short, because an iPhone week view has room for about five letters. The code is in
+`lib/demo/`.
 
 - It is refused when the device has a household already, and then changes nothing.
 - It never reaches iCloud: in a development build, every way by which a household reaches
@@ -176,7 +178,7 @@ The first three appear in search results. All paths were compared with the code 
 | 4 | **Meals** | **Groceries** | The Meals tab; Lists > Groceries | A planned week; a list with ticked items, in sections. |
 | 5 | **Rewards** | **Rewards** | Tasks > Rewards | Star balances, and a wish that waits for a grown-up. |
 | 6 | **Calendar, month** | **Calendar, month** | Calendar > Month | |
-| 7 | **What can I make?** | **A recipe** | Meals > All recipes > What can I make?; Meals > All recipes > any recipe | Recipes for what is in the kitchen. |
+| 7 | **What can I make?** | **A recipe** | Meals > Recipes > What can I make?; Meals > Recipes > Lentil soup | Recipes for what is in the kitchen. |
 
 Do **not** show:
 
@@ -195,10 +197,13 @@ caption must suit a 4+ rating.
 
 ### Taking them
 
-Nobody has run these steps yet. They need Xcode and build the app on the Mac.
+The pictures of the first two sets were taken on 2027-01-01, with Xcode 27.1 and iOS 27.0
+simulators. The steps need Xcode and build the app on the Mac.
 
 1. Create the simulators once, in Xcode > Window > Devices and Simulators: **iPad Pro
-   13-inch (M5)**, **iPhone 17** and, for the optional set, **iPhone 17 Pro Max**.
+   13-inch (M5)**, **iPhone 17** and, for the optional set, **iPhone 17 Pro Max**. On the
+   iPad, choose Settings > Multitasking & Gestures > Full-Screen Apps. Otherwise a handle
+   for the window size is in a corner of every picture.
 2. Build and start a development build in each one, with the settings of the store
    build, so that the pictures match it:
 
@@ -207,7 +212,10 @@ Nobody has run these steps yet. They need Xcode and build the app on the Mac.
    OPENSLATE_ICLOUD_SYNC=1 EXPO_PUBLIC_OPENSLATE_AI=off npx expo run:ios --device "iPhone 17"
    ```
 
-3. Tap **Create the demo household (development builds)**.
+3. Tap **Create the demo household (development builds)**. Do it in the morning: the Today
+   screen has a clock of its own, and the chores show the time of day. No warning bar of
+   the development build may be in a picture. On the iPad the week view can open at
+   midnight: scroll to the morning.
 4. Take the pictures. The script sets a clean status bar (9:41, full battery), names
    each picture and waits until you have opened the screen. It then checks the size and
    removes an alpha channel:
