@@ -5,9 +5,10 @@
  * supplies the real dependencies.
  *
  * A backup changes nothing, but its file holds the whole household, calendar
- * addresses included: when a parental PIN is set it is asked for first
- * (backupFlow). With no PIN set a backup is open to every profile. A forgotten
- * PIN does not stand in the way: "Forgot PIN?" sets a new one.
+ * addresses included: when a parental PIN is set it is asked for first, and the
+ * unlock window must still be open right before the file is written
+ * (backupFlow). With no PIN set a backup is open to every profile. Who forgot
+ * the PIN can set a new one with "Forgot PIN?", on a device with a passcode.
  *
  * Gates for restore and erase, per issue #96 (lib/pin-guard.ts):
  *   - a parental PIN is set: the PIN decides, whichever profile is selected
@@ -212,6 +213,18 @@ export async function passGate(deps: GateDeps & FlowUi, gate: Gate, title: strin
   return adminOk(deps, gate)
 }
 
+/** Whether the unlock window is still open; when it is not, the user is told to start again. */
+async function windowOpen(deps: Pick<GateDeps, 'hasAdminAccessNow'> & Pick<FlowUi, 'alert'>): Promise<boolean> {
+  let open = false
+  try {
+    open = await deps.hasAdminAccessNow()
+  } catch {
+    open = false
+  }
+  if (!open) await deps.alert(ADMIN_ACCESS_EXPIRED_TITLE, ADMIN_ACCESS_EXPIRED_MESSAGE)
+  return open
+}
+
 /**
  * The re-check right before the write. With a PIN set: the unlock window must
  * still be open (a parent who entered the PIN and left the picker or a
@@ -220,17 +233,7 @@ export async function passGate(deps: GateDeps & FlowUi, gate: Gate, title: strin
  * PIN: the role is read again (a profile switch while confirming is caught).
  */
 async function stillAllowed(deps: GateDeps & FlowUi, gate: Gate): Promise<boolean> {
-  if (gate.pin && (await pinSetSafe(deps))) {
-    let open = false
-    try {
-      open = await deps.hasAdminAccessNow()
-    } catch {
-      open = false
-    }
-    if (open) return true
-    await deps.alert(ADMIN_ACCESS_EXPIRED_TITLE, ADMIN_ACCESS_EXPIRED_MESSAGE)
-    return false
-  }
+  if (gate.pin && (await pinSetSafe(deps))) return windowOpen(deps)
   return adminOk(deps, gate)
 }
 
@@ -543,7 +546,7 @@ async function eraseUnlocked(deps: EraseDeps, opts: { stale: boolean }): Promise
 
 // ---------------------------------------------------------------- backup
 
-export interface BackupDeps extends Pick<FlowUi, 'alert'>, Pick<GateDeps, 'isPinSet' | 'requestPin'> {
+export interface BackupDeps extends Pick<FlowUi, 'alert'>, Pick<GateDeps, 'isPinSet' | 'requestPin' | 'hasAdminAccessNow'> {
   getDb(): Promise<Driver>
   appVersion: string
   now(): Date
@@ -604,9 +607,11 @@ export function backupNulledMessage(n: number): string {
 }
 
 /**
- * The PIN when one is set -> export -> cache file -> share sheet -> delete the
- * cache file (always, once the sheet settles) -> record last_backup_at when
- * the share completed. Resolves true when a backup was shared.
+ * The PIN when one is set -> export -> the unlock window again (a note or the
+ * question about photos may have been left open) -> cache file -> share sheet
+ * -> delete the cache file (always, once the sheet settles) -> record
+ * last_backup_at when the share completed. Resolves true when a backup was
+ * shared.
  */
 export function backupFlow(deps: BackupDeps): Promise<boolean> {
   return withJob(deps, 'backup', false, async () => {
@@ -616,6 +621,7 @@ export function backupFlow(deps: BackupDeps): Promise<boolean> {
 }
 
 async function backupUnlocked(deps: BackupDeps): Promise<boolean> {
+  const mayWrite = async () => !(await pinSetSafe(deps)) || windowOpen(deps)
   try {
     const d = await deps.getDb()
     const now = deps.now()
@@ -652,7 +658,7 @@ async function backupUnlocked(deps: BackupDeps): Promise<boolean> {
         'Back up',
         'default'
       )
-      if (!ok) return false
+      if (!ok || !(await mayWrite())) return false
       io.makeDir(paths.cache)
       uri = joinUri(paths.cache, archiveFileName(now))
       await writeBackupArchive(io, {
@@ -664,6 +670,7 @@ async function backupUnlocked(deps: BackupDeps): Promise<boolean> {
         tick: archive.tick,
       })
     } else {
+      if (!(await mayWrite())) return false
       uri = deps.writeFile(backupFileName(now), text)
     }
     text = null

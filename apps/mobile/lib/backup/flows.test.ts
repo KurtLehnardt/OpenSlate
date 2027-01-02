@@ -681,8 +681,17 @@ describe('backupFlow', () => {
     }
     calls = []
     expect(await backupFlow(backupDeps(true, { pin: true, role: () => 'child' }))).toBe(true)
-    expect(calls[0]).toBe('pin:Back up')
-    expect(calls).toHaveLength(4)
+    expect(calls.map((c) => c.split(':')[0])).toEqual(['pin', 'access-now', 'write', 'share', 'delete'])
+  })
+
+  it('PIN set: the unlock window closed while a note was open: nothing is written or shared', async () => {
+    await seed()
+    for (const accessNow of [() => false, () => { throw new Error('locked') }]) {
+      calls = []
+      expect(await backupFlow(backupDeps(true, { accessNow }))).toBe(false)
+      expect(calls).toEqual(['pin:Back up', 'access-now', `alert:${ADMIN_ACCESS_EXPIRED_TITLE}`])
+      expect(await kvGet(db, KV_KEYS.lastBackupAt)).toBeNull()
+    }
   })
 
   it('a Keychain that cannot be read counts as PIN set', async () => {

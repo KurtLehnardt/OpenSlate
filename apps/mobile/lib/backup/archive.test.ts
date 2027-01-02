@@ -17,6 +17,7 @@ vi.mock('expo-secure-store', () => ({
 }))
 
 const { backupFlow, eraseFlow, restoreFlow, INCLUDE_PHOTOS_PRIVACY_NOTE, RESTORE_FILES_FAILED } = await import('./flows')
+const { ADMIN_ACCESS_EXPIRED_MESSAGE, ADMIN_ACCESS_EXPIRED_TITLE } = await import('../pin-guard')
 const { currentBackupJob } = await import('./busy')
 const archive = await import('./archive')
 const { ARCHIVE_JSON_ENTRY, archiveFileName, estimatePhotoBackup, formatBytes, isArchiveFile, MAX_ARCHIVE_ENTRIES, MAX_ARCHIVE_REWARD_IMAGE_BYTES } = archive
@@ -88,7 +89,7 @@ function ui(confirm: boolean[] = [true]) {
 }
 
 /** Run backupFlow on `src`; resolves the shared file's bytes (null when nothing was shared). */
-async function runBackup(opts: { includePhotos: boolean; confirm?: boolean[]; io?: FakeBackupIo }) {
+async function runBackup(opts: { includePhotos: boolean; confirm?: boolean[]; io?: FakeBackupIo; pin?: { stillOpen: boolean } }) {
   const io = opts.io ?? srcIo
   const u = ui(opts.confirm)
   let shared: Uint8Array | null = null
@@ -100,8 +101,12 @@ async function runBackup(opts: { includePhotos: boolean; confirm?: boolean[]; io
   })
   const ok = await backupFlow({
     ...u,
-    isPinSet: async () => false,
+    isPinSet: async () => !!opts.pin,
     requestPin: async () => true,
+    hasAdminAccessNow: async () => {
+      u.log.push('access-now')
+      return opts.pin?.stillOpen ?? true
+    },
     getDb: async () => src,
     appVersion: '1.0',
     now: () => NOW,
@@ -253,6 +258,29 @@ describe('size estimate', () => {
     expect(u.confirm.mock.calls[0][3]).toBe('default') // not a red, destructive button
     expect(srcIo.filesUnder(P.cache)).toEqual([])
     expect(await kvGet(src, KV_KEYS.lastBackupAt)).toBeNull()
+  })
+
+  it('PIN set: after the question the unlock window must still be open, or nothing is written or shared', async () => {
+    await seed(src, { photos: ['a.jpg'] })
+    srcIo.put(`${P.photos}/a.jpg`, bytesOf(10, 1))
+    const closed = await runBackup({ includePhotos: true, pin: { stillOpen: false } })
+    expect(closed.ok).toBe(false)
+    expect(closed.shared).toBeNull()
+    expect(closed.ui.log).toEqual([
+      'confirm:Back up with photos?',
+      'access-now',
+      `alert:${ADMIN_ACCESS_EXPIRED_TITLE}:${ADMIN_ACCESS_EXPIRED_MESSAGE}`,
+    ])
+    expect(srcIo.filesUnder(P.cache)).toEqual([])
+    expect(await kvGet(src, KV_KEYS.lastBackupAt)).toBeNull()
+
+    const open = await runBackup({ includePhotos: true, pin: { stillOpen: true } })
+    expect(open.ok).toBe(true)
+    expect(open.ui.log).toEqual(['confirm:Back up with photos?', 'access-now'])
+
+    const noPin = await runBackup({ includePhotos: true })
+    expect(noPin.ok).toBe(true)
+    expect(noPin.ui.log).toEqual(['confirm:Back up with photos?'])
   })
 
   it('counts files missing from the device apart from names too long for the archive', async () => {

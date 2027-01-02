@@ -30,7 +30,7 @@ import { estimatePhotoBackup, formatBytes, type PhotoEstimate } from '../../lib/
 import { INCLUDE_PHOTOS_HINT, getIncludePhotos, setIncludePhotos } from '../../lib/backup/include-photos'
 import { currentBackupJob, subscribeBackupJob } from '../../lib/backup/busy'
 import { hasPinOrUnknown } from '../../lib/pin'
-import { requireAdminAccess, showAdminControls } from '../../lib/pin-guard'
+import { hasAdminAccessNow, requireAdminAccess, showAdminControls } from '../../lib/pin-guard'
 import { usePinSet } from '../../hooks/useAdminGate'
 import { logError } from '../../lib/logger'
 import { resetKrogerClient, sendGuard } from '../../components/grocery/krogerRuntime'
@@ -169,6 +169,7 @@ export default function DataSettingsScreen() {
         alert: appUi.alert,
         isPinSet: hasPinOrUnknown,
         requestPin: (title) => requireAdminAccess(title),
+        hasAdminAccessNow: () => hasAdminAccessNow(),
         getDb,
         appVersion,
         now: () => new Date(),
