@@ -82,9 +82,12 @@ export function calendarFontSize(size: number, bp: Breakpoint): number {
   return bp === 'compact' ? size : Math.max(size, MIN_LARGE_FONT)
 }
 
-/** Advance widths of the system font as parts of the font size, measured roughly and on the generous side. */
-const ADVANCE: Record<string, number> = { ':': 0.28, ' ': 0.26, '\u00a0': 0.26, '.': 0.28, t: 0.38, o: 0.58, A: 0.68, P: 0.65, M: 0.87 }
-const DIGIT_ADVANCE = 0.64
+/**
+ * Advance widths of the system font as parts of the font size: not below the measured width of digits, "to" and AM
+ * or PM at 11pt and larger, so a line counted here fits without being made smaller.
+ */
+const ADVANCE: Record<string, number> = { ':': 0.29, ' ': 0.28, '\u00a0': 0.28, '.': 0.29, t: 0.38, o: 0.58, A: 0.69, P: 0.65, M: 0.88, m: 0.89 }
+const DIGIT_ADVANCE = 0.65
 const OTHER_ADVANCE = 0.62
 
 /** About how wide `text` is in points. */

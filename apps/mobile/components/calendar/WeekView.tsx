@@ -690,9 +690,10 @@ export default function WeekView({
                         { fontSize: smallFont, color: past ? onEvent : withAlpha(onEvent, 0.85) },
                       ]}
                       numberOfLines={timeLines}
-                      // The fit is estimated: a line that is a little wider than expected shrinks, not cut.
+                      // weekTimeLines gives only the lines the time fits at this size. Should one be wider after
+                      // all (Bold Text, another script), it shrinks and is not cut: React Native 0.81 (Fabric)
+                      // reads no `minimumFontScale`, so there is no limit to set here but 4pt.
                       adjustsFontSizeToFit
-                      minimumFontScale={0.9}
                     >
                       {time}
                     </Text>

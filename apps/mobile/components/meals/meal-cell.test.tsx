@@ -41,10 +41,16 @@ function cell(title: string, bp = 'compact') {
 }
 
 describe('a meal name on a phone', () => {
-  it('of one word stays on one line and shrinks, to three quarters at most', () => {
+  it('of one short word stays on one line and shrinks to fit', () => {
     const { lines, fit } = cell('Quesadillas')
     expect(lines).toBe('1')
-    expect(fit).toBe('0.75')
+    expect(fit).toBe('')
+  })
+
+  it('of one long word is not shrunk: iOS has no lower limit of its own to stop at', () => {
+    const { lines, fit } = cell('Spaghettibolognese')
+    expect(lines).toBe('2')
+    expect(fit).toBeNull()
   })
 
   it('of more words may take two lines at its usual size', () => {

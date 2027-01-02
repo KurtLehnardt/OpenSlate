@@ -5,7 +5,7 @@ import { TEXT_SCALE } from '../../lib/text-size';
 import { Ionicons } from '@expo/vector-icons';
 import { useAppTheme, withAlpha, type Palette } from '../../theme';
 import { useBreakpoint } from '../../hooks/useBreakpoint';
-import { cellLines, cellSentence, emptyCellLabel, type DishView } from '../../lib/meal-sheet';
+import { cellLines, cellSentence, emptyCellLabel, shrinksToOneLine, type DishView } from '../../lib/meal-sheet';
 import { filteredOutCellLabel } from '../../lib/meal-members';
 import type { AssignableMember } from '../../lib/member-assign';
 import { MemberAvatarStack } from '../household/MemberAvatarStack';
@@ -106,8 +106,8 @@ function MealCellComponent({
       accessibilityHint="Opens the meal"
     >
       {lines.map((title, i) => {
-        // A phone's column is narrow: a single long word gets smaller rather than broken in the middle.
-        const oneWord = !roomy && !/\s/.test(title.trim());
+        // A phone's column is narrow: a short single word gets smaller rather than broken in the middle.
+        const oneWord = !roomy && shrinksToOneLine(title);
         return (
           <View key={`${i}-${title}`} style={styles.line}>
             {dishes[i]?.repeat ? (
@@ -119,8 +119,6 @@ function MealCellComponent({
               style={[styles.mealTitle, roomy && styles.textRoomy]}
               numberOfLines={oneWord || (roomy && lines.length > 1) ? 1 : 2}
               adjustsFontSizeToFit={oneWord || undefined}
-              // Below three quarters of 13pt the name is hard to read; a longer one ends in "…".
-              minimumFontScale={oneWord ? 0.75 : undefined}
             >
               {title}
             </Text>

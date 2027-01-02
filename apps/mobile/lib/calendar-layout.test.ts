@@ -281,7 +281,13 @@ describe('the time in a week view block', () => {
     expect(wrappedLines('16:00 to 17:30', 200, 11)).toBe(1)
     expect(wrappedLines('16:00 to 17:30', 60, 11)).toBe(2)
     expect(wrappedLines('16:00 to 17:30', 20, 11)).toBe(0)
-    expect(timeTextWidth('10:00', 10)).toBeCloseTo(28.4)
+    expect(timeTextWidth('10:00', 10)).toBeCloseTo(28.9)
+  })
+
+  it('does not estimate a time narrower than the system font draws it, as nothing may have to shrink', () => {
+    // Widths of the system font at 11pt, measured with AppKit.
+    const measured = { '4444': 28.58, '00:00': 31.31, '8:00': 24.41, AM: 17.16, PM: 16.74, 'p.m.': 22.97, '8:00 to 9:00\u00a0AM': 85.97 }
+    for (const [text, width] of Object.entries(measured)) expect(timeTextWidth(text, 11)).toBeGreaterThanOrEqual(width)
   })
 })
 
