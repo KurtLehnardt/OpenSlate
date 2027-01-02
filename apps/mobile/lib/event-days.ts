@@ -16,8 +16,10 @@
  *
  * Only a string that says it is an instant (with a 'Z' or an offset) is placed by the household's zone here.
  *
- * Days are 'YYYY-MM-DD' strings and are compared as such. No clock change can move them, in either zone, and neither
- * can a device that changes its zone while the app is open.
+ * Days are 'YYYY-MM-DD' strings and are compared as such, so neither a clock change nor the device's zone plays a part
+ * in comparing them. What this file does not promise: the strings of an all-day event from a device calendar or a
+ * subscription, and of a repeating meal, are written again when the list is read, in the zones of that moment; and a
+ * view that holds a day as a Date has to make it again when the device's zone changes (hooks/useDeviceTimeZone.ts).
  */
 import { householdDateKey } from './dates'
 import { isWallClock } from './wallclock'

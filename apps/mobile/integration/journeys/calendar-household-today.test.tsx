@@ -84,6 +84,64 @@ it.each([
   await app.advance(30_000)
 })
 
+/** The device is set to another zone while the app is away. */
+async function travel(app: App, zone: string) {
+  process.env.TZ = zone
+  await wake(app, Date.now() + 60_000)
+}
+
+const VIEWS = ['Month view', 'Week view', 'Day view', 'Schedule view']
+it.each(
+  ['America/Denver', 'Pacific/Honolulu', 'America/St_Johns', 'Asia/Tokyo', 'Pacific/Kiritimati'].flatMap((zone) => VIEWS.map((view) => [zone, view]))
+)('the device goes from New York to %s with the %s open: the day, the month and the week that were chosen stay', async (zone, view) => {
+  const home = process.env.TZ
+  const app = await renderApp({ seed: household('America/New_York') })
+  try {
+    await app.press(/^December 10, /)
+    // Each view on something other than today: the months came by the arrows, whose Dates are the 1st at midnight.
+    await app.press('Next month')
+    await app.press('Next month')
+    await app.press('Previous month')
+    await app.press('Week view')
+    await app.press('Next week')
+    await app.press(view)
+    const shown = () => ({
+      month: view === 'Month view' ? month(app) : null,
+      days: headed(),
+      week: Array.from(document.querySelectorAll('[aria-label^="Open "]')).map((el) => el.getAttribute('aria-label')),
+    })
+    const before = shown()
+    expect(before.days.length + before.week.length).toBeGreaterThan(0)
+    await travel(app, zone)
+    expect(shown()).toEqual(before)
+    // Nothing was lost under the surface either: the other views, and the day a new event starts on.
+    await app.press('Day view')
+    expect(headed()).toEqual(['Thursday, December 10'])
+    expect((await offered(app))[0]).toBe('Thu, Dec 10, 2026')
+    await app.press('Month view')
+    expect([month(app), headed()]).toEqual(['January 2027', ['Thursday, December 10']])
+    await app.advance(30_000)
+  } finally {
+    process.env.TZ = home
+  }
+})
+
+it('the device goes to Denver on the first of the month: today and its month stay', async () => {
+  const home = process.env.TZ
+  const app = await renderApp({ seed: household('America/New_York') })
+  try {
+    expect([month(app), headed()[0]]).toEqual(['December 2026', 'Tuesday, December 1 (today)'])
+    await travel(app, 'America/Denver')
+    expect([month(app), headed()[0]]).toEqual(['December 2026', 'Tuesday, December 1 (today)'])
+    // A day tapped after it is the day that is written there.
+    await app.press(/^December 24, /)
+    expect([month(app), headed()]).toEqual(['December 2026', ['Thursday, December 24']])
+    await app.advance(30_000)
+  } finally {
+    process.env.TZ = home
+  }
+})
+
 it('the device’s own midnight moves nothing', async () => {
   const app = await renderApp({ seed: household('America/Denver'), now: '2026-12-01T23:30:00' })
   expect(headed()[0]).toBe('Tuesday, December 1 (today)')

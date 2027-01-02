@@ -4,6 +4,7 @@
  * node. This file is the one place that says which day a week starts on; the
  * stored form is in lib/calendar-display-store.ts.
  */
+import { dayKeyDate } from './calendar-day-link'
 
 /** 0 Sunday, 1 Monday, 6 Saturday (Date#getDay numbers). */
 export type WeekStartDay = 0 | 1 | 6
@@ -71,30 +72,31 @@ export function midWeek(first: Date): Date {
 /** Saturday and Sunday. */
 export const isWeekend = (weekday: number): boolean => weekday === 0 || weekday === 6
 
-/** What the calendar shows: the selected day, a day of the shown month and a day of the shown week. */
+/** The 'YYYY-MM' of a 'YYYY-MM-DD'. */
+export const monthOf = (day: string): string => day.slice(0, 7)
+
+/** Whether two days ('YYYY-MM-DD') are in one week of those that start on `start`. */
+export const sameWeek = (a: string, b: string, start: WeekStartDay): boolean =>
+  startOfWeek(dayKeyDate(a), start).getTime() === startOfWeek(dayKeyDate(b), start).getTime()
+
+/** What the calendar shows: the selected day 'YYYY-MM-DD', the month 'YYYY-MM' and a day of the week. */
 export interface ShownDays {
-  selected: Date
-  month: Date
-  week: Date
+  selected: string
+  month: string
+  week: string
 }
 
 /**
- * What the calendar shows after a midnight (a wall display stays open for days). `was` is the 'YYYY-MM-DD' that
- * was today. A selected day that was today moves to the new today, and then the month follows if it showed
- * today. The week, which has no selected day, follows if it showed today. What a person chose stays. An unchanged
- * value keeps its identity. `kept` is a selected day that stays although it reads as `was`: a past day a link
- * asked for while the app still took it for today.
+ * What the calendar shows when today is `now` and was `was` (a wall display stays open over midnight). A selected day
+ * that was today moves to the new today, and then the month follows if it showed today. The week, which has no selected
+ * day, follows if it showed today. What a person chose stays. `kept` is a selected day that stays although it is `was`:
+ * a past day a link asked for while the app still took it for today.
  */
-export function afterMidnight(shown: ShownDays, was: string, now: Date, start: WeekStartDay, kept: Date | null = null): ShownDays {
-  const before = new Date(`${was}T00:00:00`)
-  const sameMonth = (a: Date, b: Date) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth()
-  const followed = shown.selected !== kept && shown.selected.toDateString() === before.toDateString()
+export function afterMidnight(shown: ShownDays, was: string, now: string, start: WeekStartDay, kept: string | null = null): ShownDays {
+  const followed = shown.selected === was && shown.selected !== kept
   return {
     selected: followed ? now : shown.selected,
-    month:
-      followed && sameMonth(shown.month, before) && !sameMonth(shown.month, now)
-        ? new Date(now.getFullYear(), now.getMonth(), 1)
-        : shown.month,
-    week: startOfWeek(shown.week, start).getTime() === startOfWeek(before, start).getTime() ? now : shown.week,
+    month: followed && shown.month === monthOf(was) ? monthOf(now) : shown.month,
+    week: sameWeek(shown.week, was, start) ? now : shown.week,
   }
 }
